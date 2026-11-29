@@ -1,0 +1,57 @@
+# PineTree AUREUS APEX | Extended Hours Monitor v1.0
+
+A personal market watchlist for Toronto / New York time. No trading or order placement.
+
+## Start on Windows (recommended for live data)
+
+1. Install Node.js 22 or later from https://nodejs.org/ (LTS recommended).
+2. Download this repository using Code > Download ZIP and extract it, or clone it with Git.
+3. Double-click START_WINDOWS.bat. It installs the pinned dependency on first launch, starts the loopback-only quote service and opens the browser.
+4. Open http://127.0.0.1:8787/ if the browser did not open. Keep the console running. Ctrl+C stops the service.
+
+Alternatively run npm install and npm start in the repository folder.
+
+The local server uses yahoo-finance2 (unofficial Yahoo Finance client) for personal-use quote retrieval. Review Yahoo's data terms and use only as permitted. No quote data is committed to this public repo. No account password, cookies, brokerage access or trading functionality is requested.
+
+## GitHub Pages (interface only)
+
+Open https://github.com/WindTL/PineTree-AUREUS-APEX/settings/pages
+Select Deploy from a branch > main > /(root) > Save.
+Once deployed, the intended address is https://windtl.github.io/PineTree-AUREUS-APEX/
+
+GitHub Pages is static. It does not run server.mjs. The hosted interface can show the screenshot example and manage the local browser watchlist; live data requires an authorized private HTTPS backend implementing GET /api/quotes?symbols=NVDA,VOO and allowing the Pages origin. The supplied local server deliberately listens only on 127.0.0.1 and does not allow cross-origin requests. Do not expose it directly to the internet or place API secrets in Pages or GitHub. Remote deployment and authentication are not configured.
+
+## Sessions and quote accuracy
+
+All timestamps use Eastern time, including daylight saving. Normal US equity sessions: 04:00–09:30 pre-market, 09:30–16:00 regular, 16:00–20:00 after-hours, 20:00–04:00 overnight (Sunday evening through Friday morning). Holiday and early close schedules vary. The session clock is indicative, not an exchange calendar.
+
+- Each quote displays its own provider timestamp; older quotes are marked historical / older.
+- Yahoo sometimes reports overnight quotes using postMarket fields and PREPRE market state. We only classify as overnight when an eligible US stock/ETF has a valid timestamp in the overnight window AND an explicit overnight field or PREPRE evidence. Otherwise missing means missing, never zero.
+- If Yahoo overwrites a prior after-hours field, the local process retains previously observed session quotes in memory (not durable history). It cannot reconstruct an unobserved price.
+- Extended % uses matching regular close when verified or the provider's pre-market %; uncertain baselines are blank.
+- Canadian ETFs, indices and currency pairs are not US overnight ATS securities. Exchange-specific coverage and data delays vary.
+- VIX warning uses strictly greater than 25. This is an informational warning, not a buy or sell signal.
+
+## Optional overnight data provider
+
+Alpaca documents the free overnight feed as 15-minute delayed for latest trades and the BOATS feed for eligible paid plans. It is optional and no credentials are required to launch Yahoo mode. If eligible and authorized to use the API, set the following environment variables privately in a PowerShell session before npm start:
+```powershell
+$env:APCA_API_KEY_ID = "YOUR_KEY"
+$env:APCA_API_SECRET_KEY = "YOUR_SECRET"
+$env:ALPACA_OVERNIGHT_FEED = "overnight"
+npm start
+```
+Use boats only if your subscription supports it. Prefer an authorized market-data-only credential if available; never publish keys. The service requests market data only. Provider documentation: https://docs.alpaca.markets/us/docs/245-trading-for-trading-api
+
+## Watchlist
+
+Defaults include visible Yahoo watchlist symbols and AUREUS APEX research tickers. They are not verified as your actual holdings. Add/remove symbols under Watchlist & data connection or use Yahoo's Download button to import a CSV with a Symbol or Ticker header. No direct login or private watchlist access. Browser settings are local to that browser/origin.
+
+## Validation
+
+Initial checks: dashboard script parsed in a JS runtime; normalization tests passed for a screenshot after-hours quote, early close, Friday overnight exclusion, Sunday overnight window, and Canadian ETF exclusion. Live Yahoo and Alpaca retrieval, installed dependency runtime, GitHub Pages deployment, and device/browser testing have not been verified. Do not use this monitor as an execution-price source until independently validated.
+
+References:
+- https://github.com/gadicc/yahoo-finance2/issues/993
+- https://www.npmjs.com/package/yahoo-finance2
+- https://docs.alpaca.markets/us/docs/245-trading-for-trading-api
