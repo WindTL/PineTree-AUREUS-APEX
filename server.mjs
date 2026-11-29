@@ -21,13 +21,19 @@ function normalise(q){
  const us=q.market==='us_market'&&['EQUITY','ETF'].includes(q.quoteType);
  const positive=n=>number(n)&&n>0?n:null;
  const low=positive(q.regularMarketDayLow),high=positive(q.regularMarketDayHigh);
- const result={dayLow:low,dayHigh:high,weekLow:positive(q.fiftyTwoWeekLow),weekHigh:positive(q.fiftyTwoWeekHigh),divPayment:iso(q.dividendDate),earnings:iso(q.earningsTimestamp??q.earningsTimestampStart),earningsEnd:iso(q.earningsTimestampEnd),earningsEstimated:q.isEarningsDateEstimate===true,currency:q.symbol.endsWith('=X')?'FX':q.quoteType==='INDEX'?'PTS':q.currency||'',state:q.marketState||'UNKNOWN',regular,pre:null,post:null,overnight:null};
+ const result={dayLow:low,dayHigh:high,weekLow:positive(q.fiftyTwoWeekLow),weekHigh:positive(q.fiftyTwoWeekHigh),divPayment:iso(q.dividendDate),earnings:iso(q.earningsTimestamp??q.earningsTimestampStart),earningsEnd:iso(q.earningsTimestampEnd),earningsEstimated:q.isEarningsDateEstimate===true,currency:q.symbol.endsWith('=X')?'FX':q.quoteType==='INDEX'?'PTS':q.currency||'',state:q.marketState||'UNKNOWN',regular,pre:null,post:null,overnight:null,extended:null};
  const candidates=[
   ['pre',quotePoint(q.preMarketPrice,q.preMarketTime,'Yahoo pre-market')],
   ['post',quotePoint(q.postMarketPrice,q.postMarketTime,'Yahoo post-market')],
   ['extended',quotePoint(q.extendedMarketPrice,q.extendedMarketTime,'Yahoo extended')],
   ['overnight',quotePoint(q.overnightMarketPrice,q.overnightMarketTime,'Yahoo overnight')]
  ];
+ // Keep a timestamped provider extended quote even when its exact session is unclear.
+ // This is separate from confirmed pre/post/overnight classification.
+ for(const [field,p] of candidates){
+  if(!p||field==='overnight'&&!us)continue;
+  if(!result.extended||Date.parse(p.time)>Date.parse(result.extended.time))result.extended={...p,source:'Yahoo extended (provider '+field+' field)',pct:null};
+ }
  for(const [field,p] of candidates){
   if(!p)continue;
   const m=minutes(p.time),d=parts(p.time).weekday,same=regular&&date(p.time)===date(regular.time);
@@ -92,7 +98,7 @@ async function getQuotes(symbols){
    const ow=await alpaca(missing,quotes);if(ow)warning+=(warning?' · ':'')+ow;
    for(const [s,q] of Object.entries(quotes)){
     const old=cache.get(s)?.quote;
-    for(const kind of ['pre','post','overnight'])if(old?.[kind]&&(!q[kind]||Date.parse(old[kind].time)>Date.parse(q[kind].time)))q[kind]=old[kind];
+    for(const kind of ['regular','pre','post','overnight','extended'])if(old?.[kind]&&(!q[kind]||Date.parse(old[kind].time)>Date.parse(q[kind].time)))q[kind]=old[kind];
     cache.set(s,{at:Date.now(),quote:q});
    }
    const absent=missing.filter(s=>!quotes[s]);if(absent.length)warning+=(warning?' · ':'')+'No fresh provider result: '+absent.join(', ');
