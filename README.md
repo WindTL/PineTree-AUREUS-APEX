@@ -1,6 +1,23 @@
-# PineTree AUREUS APEX | Extended Hours Monitor v1.2
+# PineTree AUREUS APEX | Extended Hours Monitor v1.3
 
 A personal market watchlist for Toronto / New York time. No trading or order placement.
+
+## Cloud Edition v1.3 — free plan only (recommended)
+
+1. Sign in to https://dash.cloudflare.com/ and keep Workers Free. Do not select Workers Paid or buy a domain.
+2. Open Workers & Pages > Create application > Import a repository (or Connect GitHub). Authorize Cloudflare to access WindTL/PineTree-AUREUS-APEX only.
+3. Select the main production branch. Worker name: pinetree-aureus-apex (must match wrangler.jsonc). Root directory: repository root. Build command: leave blank. Deploy command: npx wrangler deploy.
+4. Deploy and open the workers.dev URL actually shown in the Cloudflare dashboard. The Worker serves the existing HTML and API at the same origin; no desktop application is needed.
+5. Verify the deployed URL with /api/health and /api/quotes?symbols=NVDA,VOO. Health only confirms the code is deployed; the quotes response must contain valid timestamped prices.
+6. Optionally use the existing GitHub Pages website: expand Watchlist & data connection, paste the actual Worker HTTPS home address, and Save connection. Each browser saves its own endpoint.
+
+Free-only design: no paid bindings, no purchased domain, no scheduled invocations, no billing upgrade code. The Worker handles up to eight symbols per request; browser refresh defaults to five minutes; per-symbol data is cached five minutes, errors back off two minutes, and historical data is retained on a best-effort basis (Cloudflare cache is evictable). A 92-symbol request including summary indices uses 12 Worker calls per refresh. Upstream Yahoo limits are independent of Cloudflare. The Worker is publicly reachable and is not authenticated; use only public symbols, not private holdings, and keep it within the free plan. CORS is not access control.
+
+Cloud uses Yahoo's unofficial 1-day chart with 1-minute bars and extended-hours enabled, subject to Yahoo's terms and availability. Bar timestamps are interval starts, not exact trade timestamps. Latest Price uses the newest valid regular quote or bar. Overnight ATS is not guaranteed; the cloud adapter does not yet connect Alpaca. Dividend/earnings dates aren't supplied by the chart API and remain blank; dividend history is available on demand if the provider returns it. No secrets are needed or stored. Do not paste account credentials into GitHub or the app. Do not treat this as an execution feed.
+
+Cloudflare authorization and deployment must be done in the account. Deployment, live Yahoo access from Cloudflare, browser compatibility, and full provider coverage are NOT verified. Mock checks passed for chart conversion, front-end batching, watchlist, column count and latest selection. Local Windows version is retained as backup.
+
+Official docs: https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/ and https://developers.cloudflare.com/workers/platform/limits/
 
 ## Start on Windows (recommended for live data)
 
@@ -13,13 +30,13 @@ On Windows PowerShell use npm.cmd install and npm.cmd start in the repository fo
 
 The local server uses yahoo-finance2 (unofficial Yahoo Finance client) for personal-use quote retrieval. Review Yahoo's data terms and use only as permitted. No quote data is committed to this public repo. No account password, cookies, brokerage access or trading functionality is requested.
 
-## GitHub Pages (interface only)
+## GitHub Pages (interface only unless connected to Worker)
 
 Open https://github.com/WindTL/PineTree-AUREUS-APEX/settings/pages
 Select Deploy from a branch > main > /(root) > Save.
 Once deployed, the intended address is https://windtl.github.io/PineTree-AUREUS-APEX/
 
-GitHub Pages is static. It does not run server.mjs. The hosted interface can show the screenshot example and manage the local browser watchlist; live data requires an authorized private HTTPS backend implementing GET /api/quotes?symbols=NVDA,VOO and allowing the Pages origin. The supplied local server deliberately listens only on 127.0.0.1 and does not allow cross-origin requests. Do not expose it directly to the internet or place API secrets in Pages or GitHub. Remote deployment and authentication are not configured.
+GitHub Pages is static. It does not run server.mjs. The hosted interface manages the local browser watchlist; live data requires a deployed compatible HTTPS backend implementing GET /api/quotes?symbols=NVDA,VOO and allowing the Pages origin. The v1.3 Worker supports this after deployment. The supplied local server deliberately listens only on 127.0.0.1 and does not allow cross-origin requests. Do not expose it directly to the internet or place API secrets in Pages or GitHub. Cloud deployment configuration is provided; no account deployment or authentication has been performed.
 
 ## Sessions and quote accuracy
 
