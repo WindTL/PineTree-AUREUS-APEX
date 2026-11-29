@@ -1,4 +1,4 @@
-# PineTree AUREUS APEX | Extended Hours Monitor v1.1
+# PineTree AUREUS APEX | Extended Hours Monitor v1.2
 
 A personal market watchlist for Toronto / New York time. No trading or order placement.
 
@@ -48,7 +48,12 @@ Use boats only if your subscription supports it. Prefer an authorized market-dat
 Defaults contain all 90 symbols, in original order, from the user's Yahoo CSV export. Only ticker symbols were committed; other CSV fields were not published. Existing browser-specific custom additions migrate once (up to 100 symbols). The index summary cards request additional indices separately where the request cap permits. They are not verified as your actual holdings. Add/remove symbols under Watchlist & data connection or use Yahoo's Download button to import a CSV with a Symbol or Ticker header. No direct login or private watchlist access. Browser settings are local to that browser/origin.
 
 ## v1.1 table
-All 17 headers sort both directions, with missing values last. Original order resets sorting. Day Range sorts by (high/low - 1); Day Chart sorts by first-to-last bar return. Day Chart and Div/Share use on-demand detail requests: click Load on an individual row or Load charts & dividends for the filtered watchlist. Chart shows latest available exchange-local date of actual 5-minute bars; distribution is the latest historical cash dividend event within roughly one year (ex-date), not the annual rate or a guaranteed future payment. Payment and earnings dates are quote provider fields. 90-symbol detail loading can be slow; provider throttling can leave blanks. Quote requests use batches of 25, details use batches of 4 in the browser. Local service must be restarted after updating; static Pages still requires a compatible HTTPS backend for live quotes and details.
+In v1.1 all 17 headers sorted both directions, with missing values last. Original order resets sorting. Day Range sorts by (high/low - 1); Day Chart sorts by first-to-last bar return. Day Chart and Div/Share use on-demand detail requests: click Load on an individual row or Load charts & dividends for the filtered watchlist. Chart shows latest available exchange-local date of actual 5-minute bars; distribution is the latest historical cash dividend event within roughly one year (ex-date), not the annual rate or a guaranteed future payment. Payment and earnings dates are quote provider fields. 90-symbol detail loading can be slow; provider throttling can leave blanks. Quote requests use batches of 25, details use batches of 4 in the browser. Local service must be restarted after updating; static Pages still requires a compatible HTTPS backend for live quotes and details.
+
+## v1.2 Unified Latest Price
+The 13-column table combines pre-market, after-hours and overnight into Latest Price and Latest Chg %. The newest valid timestamp wins, including regular quotes, and timestamped Yahoo extended fields with uncertain session classification. The extended change compares against the displayed regular price; when regular is newest, it shows the provider regular day change. Source and quote timestamp remain visible. The browser retains previously retrieved valid quotes across refreshes and restarts; saved quotes are historical, not guaranteed current. No new dependencies or remote service deployment. All 90 default symbols and sorting retained.
+
+Mock checks passed for newest extended selection, regular fallback, percentage baseline, unclassified extended data, invalid timestamp exclusion, cache retention, 90-symbol list, 13 columns, sorting and rendering. Live provider connectivity remains unverified.
 
 ## Validation
 
