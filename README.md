@@ -1,4 +1,4 @@
-# PineTree AUREUS APEX | Extended Hours Monitor v1.0
+# PineTree AUREUS APEX | Extended Hours Monitor v1.1
 
 A personal market watchlist for Toronto / New York time. No trading or order placement.
 
@@ -9,7 +9,7 @@ A personal market watchlist for Toronto / New York time. No trading or order pla
 3. Double-click START_WINDOWS.bat. It installs the pinned dependency on first launch, starts the loopback-only quote service and opens the browser.
 4. Open http://127.0.0.1:8787/ if the browser did not open. Keep the console running. Ctrl+C stops the service.
 
-Alternatively run npm install and npm start in the repository folder.
+On Windows PowerShell use npm.cmd install and npm.cmd start in the repository folder. For an existing clone, stop the running service (Ctrl+C), run git pull, then npm.cmd start. No new dependencies were added in v1.1.
 
 The local server uses yahoo-finance2 (unofficial Yahoo Finance client) for personal-use quote retrieval. Review Yahoo's data terms and use only as permitted. No quote data is committed to this public repo. No account password, cookies, brokerage access or trading functionality is requested.
 
@@ -45,11 +45,14 @@ Use boats only if your subscription supports it. Prefer an authorized market-dat
 
 ## Watchlist
 
-Defaults include visible Yahoo watchlist symbols and AUREUS APEX research tickers. They are not verified as your actual holdings. Add/remove symbols under Watchlist & data connection or use Yahoo's Download button to import a CSV with a Symbol or Ticker header. No direct login or private watchlist access. Browser settings are local to that browser/origin.
+Defaults contain all 90 symbols, in original order, from the user's Yahoo CSV export. Only ticker symbols were committed; other CSV fields were not published. Existing browser-specific custom additions migrate once (up to 100 symbols). The index summary cards request additional indices separately where the request cap permits. They are not verified as your actual holdings. Add/remove symbols under Watchlist & data connection or use Yahoo's Download button to import a CSV with a Symbol or Ticker header. No direct login or private watchlist access. Browser settings are local to that browser/origin.
+
+## v1.1 table
+All 17 headers sort both directions, with missing values last. Original order resets sorting. Day Range sorts by (high/low - 1); Day Chart sorts by first-to-last bar return. Day Chart and Div/Share use on-demand detail requests: click Load on an individual row or Load charts & dividends for the filtered watchlist. Chart shows latest available exchange-local date of actual 5-minute bars; distribution is the latest historical cash dividend event within roughly one year (ex-date), not the annual rate or a guaranteed future payment. Payment and earnings dates are quote provider fields. 90-symbol detail loading can be slow; provider throttling can leave blanks. Quote requests use batches of 25, details use batches of 4 in the browser. Local service must be restarted after updating; static Pages still requires a compatible HTTPS backend for live quotes and details.
 
 ## Validation
 
-Initial checks: dashboard script parsed in a JS runtime; normalization tests passed for a screenshot after-hours quote, early close, Friday overnight exclusion, Sunday overnight window, and Canadian ETF exclusion. Live Yahoo and Alpaca retrieval, installed dependency runtime, GitHub Pages deployment, and device/browser testing have not been verified. Do not use this monitor as an execution-price source until independently validated.
+v1.1 mocked checks passed: 90-symbol defaults plus custom migration, 17 headers, numeric ascending/descending, missing last in both directions, chart return sort, day range, quote metadata and latest chart date. Initial checks: dashboard script parsed in a JS runtime; normalization tests passed for a screenshot after-hours quote, early close, Friday overnight exclusion, Sunday overnight window, and Canadian ETF exclusion. Live Yahoo and Alpaca retrieval, installed dependency runtime, GitHub Pages deployment, and device/browser testing have not been verified. Do not use this monitor as an execution-price source until independently validated.
 
 References:
 - https://github.com/gadicc/yahoo-finance2/issues/993
