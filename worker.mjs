@@ -25,7 +25,8 @@ function parseChart(result,symbol){
 }
 async function yahooChart(symbol,range,interval,extended){
  const u=new URL('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol));u.searchParams.set('range',range);u.searchParams.set('interval',interval);u.searchParams.set('includePrePost',String(extended));u.searchParams.set('events','div');
- const r=await fetch(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000),redirect:'error'});
+ const r=await fetch(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000),redirect:'manual'});
+ if(r.status>=300&&r.status<400)throw Error('Yahoo redirect HTTP '+r.status+' (not followed)');
  if(!r.ok)throw Error('Yahoo HTTP '+r.status);
  const j=await r.json(),result=j.chart?.result?.[0];if(!result)throw Error('Yahoo chart missing');return result;
 }
@@ -34,11 +35,11 @@ async function readCache(key){try{const r=await caches.default.match(key);return
 async function saveCache(key,v,seconds){try{await caches.default.put(key,new Response(JSON.stringify(v),{headers:{'Cache-Control':'public, max-age='+seconds,'Content-Type':'application/json'}}))}catch{}}
 async function quoteFor(url,s){
  const key=cacheKey(url,s,'quote'),old=await readCache(key),now=Date.now();
- if(old&&now-old.checkedAt<(old.error?RETRY:TTL))return old;
+ if(old&&(!old.error||old.revision==='1.3.1')&&now-old.checkedAt<(old.error?RETRY:TTL))return old;
  try{const r=parseChart(await yahooChart(s,'1d','1m',true),s);
   for(const k of ['regular','pre','post','overnight','extended']){const a=old?.quote?.[k],b=r.quote[k];if(a&&(!b||Date.parse(a.time)>Date.parse(b.time)))r.quote[k]=a;}
-  const v={...r,checkedAt:now,dataAt:now,error:null};await saveCache(key,v,86400);return v;
- }catch(e){const v={quote:old?.quote||null,detail:old?.detail||null,checkedAt:now,dataAt:old?.dataAt||null,error:String(e.message).slice(0,100)};await saveCache(key,v,v.quote?86400:120);return v;}
+  const v={...r,checkedAt:now,dataAt:now,error:null,revision:'1.3.1'};await saveCache(key,v,86400);return v;
+ }catch(e){const v={quote:old?.quote||null,detail:old?.detail||null,checkedAt:now,dataAt:old?.dataAt||null,error:String(e.message).slice(0,100),revision:'1.3.1'};await saveCache(key,v,v.quote?86400:120);return v;}
 }
 async function detailFor(url,s){
  const q=await quoteFor(url,s),detail={...q.detail};if(!q.quote)return {...detail,chartError:q.error||'Quote unavailable'};
@@ -56,7 +57,7 @@ export default {async fetch(request){
  if(request.method!=='GET')return json({error:'Method not allowed'},405,origin);
  if(url.pathname==='/'||url.pathname==='/index.html')return new Response(HTML,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}});
  if(origin&&origin!==url.origin&&origin!==ORIGIN)return json({error:'Origin not allowed'},403);
- if(url.pathname==='/api/health')return json({ok:true,version:'1.3',mode:'cloud-free',maxBatch:MAX,cacheSeconds:TTL/1000,provider:'Yahoo chart (unofficial)',overnightGuaranteed:false},200,origin);
+ if(url.pathname==='/api/health')return json({ok:true,version:'1.3.1',mode:'cloud-free',maxBatch:MAX,cacheSeconds:TTL/1000,provider:'Yahoo chart (unofficial)',overnightGuaranteed:false},200,origin);
  if(!['/api/quotes','/api/details'].includes(url.pathname))return json({error:'Not found'},404,origin);
  const symbols=[...new Set((url.searchParams.get('symbols')||'').toUpperCase().split(',').filter(s=>/^[A-Z0-9^=.-]{1,20}$/.test(s)))];
  if(!symbols.length||symbols.length>MAX)return json({error:'Provide 1–8 valid symbols per request'},400,origin);
