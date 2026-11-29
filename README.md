@@ -1,6 +1,12 @@
-# PineTree AUREUS APEX | Extended Hours Monitor v1.3
+# PineTree AUREUS APEX | Extended Hours Monitor v1.3.2
 
 A personal market watchlist for Toronto / New York time. No trading or order placement.
+
+## v1.3.2 Yahoo rate-limit recovery
+
+A Yahoo 429 response triggers a best-effort 30-minute pause (per Worker instance/cache location). Existing valid cached quotes remain visible. No proxy rotation or rate-limit bypass. Yahoo might continue refusing cloud requests.
+
+Optional Alpaca Basic feed: if eligible for a free paper account, generate the paper API credentials at https://app.alpaca.markets/. In Cloudflare Worker Settings > Variables and Secrets, create three Secret bindings: APCA_API_KEY_ID, APCA_API_SECRET_KEY, APEX_ACCESS_PASS (your own strong random dashboard password, distinct from both provider credentials). Deploy. On the dashboard click Alpaca access and enter only the personal dashboard password. The front end sends it only to the configured owner's workers.dev host, and stores it in sessionStorage; the Worker never returns provider secrets. The protected endpoint uses Alpaca IEX snapshots and eligible delayed overnight trades for US symbols only; it is not consolidated exchange coverage. The data feed is read-only in this app. Use only as authorized by the provider. Yahoo remains the source for non-US symbols, indices, metadata, and details; unavailable values remain blank. Alpaca snapshot daily bars are not exact regular close trades, so regular comparison columns can be blank. No paid feed is requested. No real account trading or deposit is needed. Do not publish credentials or share the personal password. Actual deployment and provider access require verification in the owner's account.
 
 ## Cloud Edition v1.3 — free plan only (recommended)
 
