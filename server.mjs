@@ -19,7 +19,9 @@ function pctAgainst(point,baseline){return baseline&&number(baseline.price)&&bas
 function normalise(q){
  const regular=quotePoint(q.regularMarketPrice,q.regularMarketTime,'Yahoo Finance',q.regularMarketChangePercent);
  const us=q.market==='us_market'&&['EQUITY','ETF'].includes(q.quoteType);
- const result={currency:q.symbol.endsWith('=X')?'FX':q.quoteType==='INDEX'?'PTS':q.currency||'',state:q.marketState||'UNKNOWN',regular,pre:null,post:null,overnight:null};
+ const positive=n=>number(n)&&n>0?n:null;
+ const low=positive(q.regularMarketDayLow),high=positive(q.regularMarketDayHigh);
+ const result={dayLow:low,dayHigh:high,weekLow:positive(q.fiftyTwoWeekLow),weekHigh:positive(q.fiftyTwoWeekHigh),divPayment:iso(q.dividendDate),earnings:iso(q.earningsTimestamp??q.earningsTimestampStart),earningsEnd:iso(q.earningsTimestampEnd),earningsEstimated:q.isEarningsDateEstimate===true,currency:q.symbol.endsWith('=X')?'FX':q.quoteType==='INDEX'?'PTS':q.currency||'',state:q.marketState||'UNKNOWN',regular,pre:null,post:null,overnight:null};
  const candidates=[
   ['pre',quotePoint(q.preMarketPrice,q.preMarketTime,'Yahoo pre-market')],
   ['post',quotePoint(q.postMarketPrice,q.postMarketTime,'Yahoo post-market')],
@@ -80,10 +82,14 @@ async function getQuotes(symbols){
  let warning='';
  if(missing.length){
   try{
-   const result=await yahoo.quote(missing);
-   const arr=Array.isArray(result)?result:[result],quotes={};
-   for(const q of arr)if(q?.symbol&&missing.includes(q.symbol))quotes[q.symbol]=normalise(q);
-   warning=await alpaca(missing,quotes);
+   const quotes={},errors=[];
+   for(let i=0;i<missing.length;i+=25){
+    try{const batch=missing.slice(i,i+25),result=await yahoo.quote(batch);
+    for(const q of Array.isArray(result)?result:[result])if(q?.symbol&&batch.includes(q.symbol))quotes[q.symbol]=normalise(q);
+    }catch(e){errors.push(String(e.message).slice(0,150));}
+   }
+   if(errors.length)warning='Some quote batches failed: '+errors[0];
+   const ow=await alpaca(missing,quotes);if(ow)warning+=(warning?' · ':'')+ow;
    for(const [s,q] of Object.entries(quotes)){
     const old=cache.get(s)?.quote;
     for(const kind of ['pre','post','overnight'])if(old?.[kind]&&(!q[kind]||Date.parse(old[kind].time)>Date.parse(q[kind].time)))q[kind]=old[kind];
@@ -95,6 +101,38 @@ async function getQuotes(symbols){
  const quotes=Object.fromEntries(symbols.filter(s=>cache.has(s)).map(s=>[s,cache.get(s).quote]));
  return {fetchedAt:new Date().toISOString(),quotes,warning};
 }
+const detailCache=new Map();
+function chartSeries(result){
+ const rows=(result.quotes||[]).map(q=>({time:iso(q.date),price:q.close})).filter(q=>q.time&&number(q.price)&&q.price>0).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+ if(!rows.length)return null;
+ let zone=result.meta?.exchangeTimezoneName||'America/New_York';
+ let df;try{df=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});}catch{df=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});}
+ const day=df.format(new Date(rows.at(-1).time)),last=rows.filter(q=>df.format(new Date(q.time))===day);
+ if(last.length<2)return null;
+ return {points:last.map(q=>q.price),start:last[0].time,end:last.at(-1).time,trend:(last.at(-1).price/last[0].price-1)*100};
+}
+async function getDetail(symbol){
+ const old=detailCache.get(symbol),now=Date.now();
+ let value=old?.value||{};
+ if(!old||now-old.chartAt>300000){
+  try{const chart=await yahoo.chart(symbol,{period1:new Date(now-7*86400000),interval:'5m',includePrePost:false});value={...value,chart:chartSeries(chart),chartError:null};}
+  catch(e){value={...value,chartError:'Chart unavailable'};}
+ }
+ if(!old||now-old.divAt>86400000){
+  try{if(cache.get(symbol)?.quote?.currency==='PTS'||symbol.endsWith('=X')||symbol.endsWith('-USD')){value={...value,divShare:null,divExDate:null};}
+   else{const d=await yahoo.chart(symbol,{period1:new Date(now-366*86400000),interval:'1d',includePrePost:false,events:'div'});
+    const raw=d.events?.dividends||[],divs=(Array.isArray(raw)?raw:Object.values(raw)).map(x=>({amount:x.amount,time:iso(x.date)})).filter(x=>number(x.amount)&&x.amount>=0&&x.time&&Date.parse(x.time)<=now).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
+    value={...value,divShare:divs[0]?.amount??null,divExDate:divs[0]?.time??null,divError:null};
+   }
+  }catch(e){value={...value,divError:'Distribution unavailable'};}
+ }
+ detailCache.set(symbol,{value,chartAt:!old||now-old.chartAt>300000?now:old.chartAt,divAt:!old||now-old.divAt>86400000?now:old.divAt});
+ return value;
+}
+async function getDetails(symbols){
+ const details={};for(let i=0;i<symbols.length;i+=2){await Promise.all(symbols.slice(i,i+2).map(async s=>{details[s]=await getDetail(s)}))}
+ return {details};
+}
 const html=await readFile(fileURLToPath(new URL('./index.html',import.meta.url)));
 const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
@@ -103,11 +141,11 @@ const server=createServer(async(req,res)=>{
  if(req.method!=='GET'||req.headers.host!==host+':'+port&&req.headers.host!=='localhost:'+port){res.writeHead(403);return res.end('Forbidden')}
  const u=new URL(req.url,'http://'+host+':'+port);
  if(u.pathname==='/'||u.pathname==='/index.html'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html)}
- if(u.pathname!=='/api/quotes'){res.writeHead(404);return res.end('Not found')}
+ if(!['/api/quotes','/api/details'].includes(u.pathname)){res.writeHead(404);return res.end('Not found')}
  const symbols=[...new Set((u.searchParams.get('symbols')||'').toUpperCase().split(',').filter(s=>/^[A-Z0-9^=.-]{1,20}$/.test(s)))].slice(0,100);
  if(!symbols.length){res.writeHead(400);return res.end('No symbols')}
  try{
-  const job=queue.then(()=>getQuotes(symbols));queue=job.catch(()=>{});
+  const job=queue.then(()=>u.pathname==='/api/details'?getDetails(symbols.slice(0,6)):getQuotes(symbols));queue=job.catch(()=>{});
   const result=await job;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
  }catch(e){res.writeHead(502);res.end('Quote service unavailable')}
 });
