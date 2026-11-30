@@ -1,5 +1,5 @@
-// Unofficial Yahoo pricing stream; no new dependencies (Node 22+).
-// Extended-hours ticks do not establish the BOATS venue.
+// Unofficial Yahoo pricing stream; disabled by default in v2.0.  A generic
+// extended-hours flag is not proof of BOATS, so only an explicit venue is accepted.
 const STREAM_URL='wss://streamer.finance.yahoo.com/?version=2';
 export function decodePricing(bytes){
  const b=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);
@@ -17,14 +17,15 @@ export function decodePricing(bytes){
 export function selectNightTick(t,eligible,isNight,now=Date.now()){
  if(!eligible.has(t.symbol)||typeof t.price!=='number'||!Number.isFinite(t.price)||t.price<=0||!Number.isSafeInteger(t.time)||t.time>now+60000||t.time<now-8*3600000||t.currency&&t.currency!=='USD'||!isNight(t.time,now))return null;
  const venue=[t.exchange,t.lastMarket].some(v=>typeof v==='string'&&/^(BOATS|BLUE|BLUE OCEAN ATS)$/i.test(v));
- if(!venue&&t.marketHours!==3)return null;
- return {price:t.price,time:new Date(t.time).toISOString(),pct:null,source:venue?'Yahoo stream · BOATS':'Yahoo stream · extended (venue unconfirmed)'};
+ if(!venue)return null;
+ return {price:t.price,time:new Date(t.time).toISOString(),quoteTimestamp:new Date(t.time).toISOString(),session:'OVERNIGHT',source:'Yahoo stream · BOATS venue field',sourceField:'stream.price',venue:'BOATS',delaySeconds:null,realtimeEvidence:false,sourceEvidence:'Unofficial transport; venue asserted by message'};
 }
-export function createNightStream(isNight){
+export function createNightStream(isNight,{enabled=false}={}){
  let socket=null,desired=new Set(),subscribed=new Set(),points=new Map(),state='idle',lastActivity=0,nextAttempt=0,lastMessage=null,frames=0,accepted=0,errors=0;
  const stop=()=>{const old=socket;socket=null;subscribed.clear();if(old)try{old.close()}catch{}};
  function updateSubscriptions(){if(!socket||socket.readyState!==1)return;const add=[...desired].filter(s=>!subscribed.has(s)),remove=[...subscribed].filter(s=>!desired.has(s));try{if(remove.length)socket.send(JSON.stringify({unsubscribe:remove}));if(add.length)socket.send(JSON.stringify({subscribe:add}));subscribed=new Set(desired);}catch{state='send failed';nextAttempt=Date.now()+300000;stop();}}
  function watch(symbols){
+  if(!enabled){desired.clear();stop();state='disabled';return}
   lastActivity=Date.now();desired=new Set(symbols.slice(0,100));
   if(!desired.size){stop();state='idle';return}
   if(socket){updateSubscriptions();return}
@@ -40,5 +41,5 @@ export function createNightStream(isNight){
   }catch{state='connection error';nextAttempt=Date.now()+300000;stop()}
  }
  const timer=setInterval(()=>{if(socket&&(Date.now()-lastActivity>180000||!isNight(Date.now(),Date.now()))){stop();state='idle';}for(const [s,p] of points)if(Date.now()-Date.parse(p.time)>86400000)points.delete(s);},30000);timer.unref?.();
- return {watch,point:s=>points.get(s),status:()=>({state,subscribed:subscribed.size,frames,accepted,errors,lastMessage,nextAttempt:nextAttempt>Date.now()?new Date(nextAttempt).toISOString():null})};
+ return {watch,point:s=>points.get(s),status:()=>({enabled,state,subscribed:subscribed.size,frames,accepted,errors,lastMessage,nextAttempt:nextAttempt>Date.now()?new Date(nextAttempt).toISOString():null})};
 }

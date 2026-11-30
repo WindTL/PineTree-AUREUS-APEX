@@ -1,13 +1,16 @@
 {
   "name": "pinetree-aureus-apex",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test --test-reporter=spec",
+    "validate:live": "node scripts/live-validation.mjs",
+    "audit:watchlist": "node scripts/watchlist-audit.mjs"
   },
   "dependencies": {
     "yahoo-finance2": "4.0.6"
