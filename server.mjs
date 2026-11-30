@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import YahooFinance from 'yahoo-finance2';
+import {createNightStream} from './night-stream.mjs';
 // Yahoo's own quote page requests overnightPrice=true. Keep the library's existing
 // authentication/cookie handling and change only the quote URL, never other hosts.
 const rawExtended=new Map(),rawSummary=new Map(),quoteDiagnostics=new Map();
@@ -123,7 +124,7 @@ function mergeSummary(q,summary,raw,symbol,now=Date.now()){
 async function supplementNight(symbols,quotes){
  if(!overnightWindow(Date.now()))return '';
  if(Date.now()<Math.max(summaryPauseUntil,batchPauseUntil))return 'Alternate Yahoo feed paused after rate limit';
- const eligible=symbols.filter(s=>quotes[s]?.usOvernightEligible&&!currentNight(newestPoint(quotes[s])));
+ const eligible=symbols.filter(s=>quotes[s]?.usOvernightEligible&&!currentNight(newestPoint(quotes[s]))&&!currentNight(nightStream.point(s)));
  if(!eligible.length)return '';
  // Least recently tried first, bounded to six per refresh across the entire watchlist.
  const chosen=eligible.sort((a,b)=>(summaryAttempts.get(a)||0)-(summaryAttempts.get(b)||0)).slice(0,6);
@@ -164,8 +165,16 @@ async function alpaca(symbols,quotes){
   return '';
  }catch(e){return 'Optional overnight feed unavailable: '+e.message}
 }
+const nightStream=createNightStream((time,now)=>currentNight({time:new Date(time).toISOString()},now));
+function mergeStream(q,p,now=Date.now()){
+ if(!q?.usOvernightEligible||!p||!currentNight(p,now))return q;
+ const prior=newestPoint(q);
+ if(prior&&Date.parse(prior.time)>=Date.parse(p.time))return q;
+ return {...q,overnight:p};
+}
 async function getQuotes(symbols){
  const missing=symbols.filter(s=>!cache.has(s)||Date.now()-cache.get(s).at>25000);
+ if(overnightWindow(Date.now()))nightStream.watch(symbols.filter(s=>cache.get(s)?.quote?.usOvernightEligible));else nightStream.watch([]);
  let warning='';
  if(missing.length){
   try{
@@ -189,11 +198,15 @@ async function getQuotes(symbols){
  }
  const quotes=Object.fromEntries(symbols.filter(s=>cache.has(s)).map(s=>[s,cache.get(s).quote]));
  const now=Date.now();
+ const activeSymbols=symbols.filter(s=>quotes[s]?.usOvernightEligible);
+ nightStream.watch(overnightWindow(now)?activeSymbols:[]);
+ for(const sym of activeSymbols){const q=mergeStream(quotes[sym],nightStream.point(sym),now);if(q!==quotes[sym]){quotes[sym]=q;const entry=cache.get(sym);if(entry)entry.quote=q;}}
+ const stream=nightStream.status();
  const eligible=Object.values(quotes).filter(q=>q.usOvernightEligible);
  const activeNight=overnightWindow(now);
  const nightObserved=eligible.filter(q=>currentNight(newestPoint(q),now)).length;
- if(activeNight&&eligible.length)warning+=(warning?' · ':'')+'Overnight-window timestamps: '+nightObserved+'/'+eligible.length+' eligible US symbols; missing night quotes retain prior prices';
- return {fetchedAt:new Date().toISOString(),quotes,warning,version:'1.2.3',overnight:{active:activeNight,eligible:eligible.length,observed:nightObserved}};
+ if(activeNight&&eligible.length)warning+=(warning?' · ':'')+'Current overnight observations: '+nightObserved+'/'+eligible.length+' eligible US symbols · Stream '+stream.state+' · '+stream.accepted+' accepted updates · '+stream.frames+' messages · missing night prices are historical';
+ return {fetchedAt:new Date().toISOString(),quotes,warning,version:'1.2.4',stream,overnight:{active:activeNight,eligible:eligible.length,observed:nightObserved}};
 }
 const detailCache=new Map();
 function chartSeries(result){
@@ -238,7 +251,7 @@ const server=createServer(async(req,res)=>{
  if(!['/api/quotes','/api/details','/api/diagnostics'].includes(u.pathname)){res.writeHead(404);return res.end('Not found')}
  const symbols=[...new Set((u.searchParams.get('symbols')||'').toUpperCase().split(',').filter(s=>/^[A-Z0-9^=.-]{1,20}$/.test(s)))].slice(0,100);
  if(!symbols.length){res.writeHead(400);return res.end('No symbols')}
- if(u.pathname==='/api/diagnostics'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({version:'1.2.3',quoteRequests,summaryRequests,lastQuoteStatus,lastQuoteFields,batchPauseUntil:batchPauseUntil?new Date(batchPauseUntil).toISOString():null,night:overnightWindow(Date.now()),summaryPauseUntil:summaryPauseUntil?new Date(summaryPauseUntil).toISOString():null,symbols:Object.fromEntries(symbols.map(s=>[s,quoteDiagnostics.get(s)||null]))},null,2))}
+ if(u.pathname==='/api/diagnostics'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({version:'1.2.4',stream:nightStream.status(),quoteRequests,summaryRequests,lastQuoteStatus,lastQuoteFields,batchPauseUntil:batchPauseUntil?new Date(batchPauseUntil).toISOString():null,night:overnightWindow(Date.now()),summaryPauseUntil:summaryPauseUntil?new Date(summaryPauseUntil).toISOString():null,symbols:Object.fromEntries(symbols.map(s=>[s,{...(quoteDiagnostics.get(s)||{}),streamLatest:nightStream.point(s)||null}]))},null,2))}
  try{
   const job=queue.then(()=>u.pathname==='/api/details'?getDetails(symbols.slice(0,6)):getQuotes(symbols));queue=job.catch(()=>{});
   const result=await job;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
