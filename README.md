@@ -1,38 +1,64 @@
-# PineTree AUREUS APEX v1.2 — Local Edition
+# AUREUS APEX v2.0 — Market Data Integrity & Unified Price Engine
 
-Personal Windows dashboard for market quotes. Cloud Edition is retired. No Cloudflare account, cloud API key, or paid service is required.
+A local Windows market dashboard that prefers an honest `N/A` over an unverified price. The service binds to `127.0.0.1`, uses no paid API or cloud runtime, and keeps the original 90-symbol watchlist and 13 sortable columns.
 
-## Update an existing Windows clone
+## Run on Windows
 
-Stop the running server with Ctrl+C, then in PowerShell:
+Node.js 22 or later is required. Stop an older server with `Ctrl+C`, then either run `OPEN_AUREUS_APEX.bat` or:
 
 ```powershell
 cd $HOME\PineTree-AUREUS-APEX
-git pull
+git pull --ff-only
+npm.cmd install
 npm.cmd start
 ```
 
-Open http://127.0.0.1:8787/ and refresh with Ctrl+F5. Keep PowerShell open. If dependencies are missing, run npm.cmd install first. Node.js 22 or newer is required. The local server binds to loopback only.
+Open <http://127.0.0.1:8787/>. The BAT checks Git and Node, installs missing dependencies, prevents a duplicate listener on port 8787, waits for `/api/health`, and opens the browser. It does not change Defender or PowerShell policy.
 
-## Features
+## Integrity model
 
-90 default Yahoo watchlist tickers in original order; existing browser watchlist and historical price cache are retained on the same origin. All 13 headers sort in both directions. Latest Price selects the newest timestamped regular, pre-market, after-hours, overnight, or unclassified extended observation. Latest Chg % compares a newer extended observation with the displayed regular price; if regular is newest, the provider's regular day change is used. Quote timestamps and source are shown. Missing prices are not zero. Charts and latest historical distributions load on demand. VIX warning is strictly >25.
+- Every selected observation carries quote time, fetch time, trading date, session, provider field, venue, delay, reference, validation, and freshness metadata.
+- Quote time is never replaced by fetch/display time.
+- Latest Price is the newest timestamped candidate that passes price, timestamp, asset, and session validation—not the largest number and not a `marketState` guess.
+- Regular, pre-market, after-hours, and overnight changes use explicit reference rules. If the reference cannot be verified, change is `N/A`.
+- Yahoo `fullday*` values are diagnostic-only because live evidence showed inconsistent implied baselines and no independent timestamp.
+- An older snapshot cannot overwrite a newer accepted observation.
+- Diagnostics expose accepted/rejected candidates and sanitized raw quote fields. Cookies, crumbs, and credentials are excluded.
 
-Yahoo Finance via the unofficial yahoo-finance2 client remains the local primary provider. Availability, delay and overnight coverage are not guaranteed. An optional local Alpaca data feed is retained, but credentials are not required. No paid feed is enabled. Live quote retrieval is not independently verified.
+## Providers
 
-## Cloud retirement
+Yahoo Finance through `yahoo-finance2` 4.0.6 is the default unofficial local provider. The service batches requests, deduplicates concurrent refreshes, times out, backs off on 429, opens a circuit after repeated failures, and uses a bounded cache. Provider labels and delay flags are preserved; `REALTIME` is not claimed when the evidence conflicts.
 
-The previous Cloudflare worker code remains in Git history. The current worker.mjs is a retirement stub returning HTTP 410, with no external data requests or secret reads, so the existing Git integration can deploy it safely. Disable the workers.dev Production URL in Cloudflare > Workers & Pages > pinetree-aureus-apex > Domains, disconnect automatic Git builds in Settings if desired, and remove unused secrets if any. Account-level changes are not performed by GitHub updates. The old cloud deployment remains active until the retirement deployment succeeds or you disable it. GitHub Pages is interface-only and no longer connects to an external endpoint.
+Optional Alpaca credentials may be placed only in a local `.env`/environment as `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY`. The free overnight path is treated as a delayed trade/indicative quote capability, not paid real-time BOATS. No key is required for normal operation.
 
-## Validation
+The former unofficial Yahoo WebSocket experiment is disabled by default. Set `AUREUS_ENABLE_UNOFFICIAL_STREAM=1` only for diagnostics; a generic extended-hours tick is rejected as overnight unless the message explicitly identifies BOATS.
 
-Rollback mock checks passed: 90 symbols, 13 columns, latest quote selection, legacy cloud endpoint ignored, and no cloud input/reference in the restored HTML. Live Yahoo connectivity and Cloudflare retirement deployment require verification.
+## Commands
 
-## v1.2.2 Overnight diagnostics
-During the overnight window, if the batch feed has no current-session price, the service checks up to six eligible symbols per refresh via Yahoo quoteSummary (price module), rotating across the entire watchlist, two at a time. A rate-limit response pauses the alternate feed for 30 minutes. Quote timestamps must be from the current overnight window and newer than the existing observation. The dashboard reports actual observed overnight coverage. Quote diagnostics displays price/time fields only, and never cookies or authentication tokens. No provider coverage is guaranteed. Five mock tests passed for alternate quote selection, old timestamp rejection and preserving regular price. Live retrieval on the user's computer is still unverified.
+```powershell
+npm.cmd test
+npm.cmd run audit:watchlist
+npm.cmd run validate:live -- --out artifacts\live-validation.json
+```
 
-## v1.2.3 Explicit overnight fields and Yahoo page import
-During overnight hours the existing Yahoo API request explicitly asks for regular and extended fields, preserves unvalidated provider results, and records request HTTP status and requested field names in Quote diagnostics. A 429 pauses both batch and alternate Yahoo requests for 30 minutes. The Yahoo web page itself was not accessible from the development environment (HTTP 429); the user's open browser page displayed an actual BOATS observation, which was used as a parser test fixture. No automated HTML scraping or restriction bypass is implemented. The local dashboard includes Import Yahoo quote: choose the symbol, select the Eastern date, copy the visible price, signed dollar change, signed percentage change and Overnight time with EST/EDT from the corresponding page, then import. Manual observations are labelled and saved in browser storage; newer provider timestamps supersede them. This fallback is per-symbol and user initiated, not a live market feed. The parser rejects invalid times, wrong overnight windows, mismatched time zones and future observations. Tests passed for the sample price and exact timestamp, change, invalid date and missing time. Automatic live overnight retrieval remains unverified; Yahoo may still omit BOATS data. No new dependencies, paid plan or cloud deployment.
+`validate:live` compares Yahoo Quote and Chart only when timestamps are within 120 seconds. It proves endpoint consistency, not independent exchange accuracy.
 
-## v1.2.4 Local streaming experiment
-During the scheduled overnight window, one native Node 22+ WebSocket subscribes to the eligible US symbols already identified by Yahoo REST. It accepts timestamped extended-session observations only within the current overnight window, and labels BOATS only if the message identifies that venue; otherwise the source is extended, venue unconfirmed. Newer observations win; regular close and other columns are preserved. Connection errors back off for five minutes and the connection closes after three minutes without dashboard refresh activity or outside the overnight window. No new dependencies, no cloud or paid service. The unofficial stream may not deliver BOATS at all; actual access and data entitlements are unverified. The interface shows connection state, received messages, accepted updates, and current-session coverage. If accepted updates remain zero, the official optional free Alpaca feed (15-minute delayed latest trades) is the next supported alternative; credentials are required locally and must never be posted to GitHub. This remains an experiment, not a validated execution feed. Decoder and merge fixtures passed; live network testing remains outstanding.
+## API
+
+- `GET /api/health`
+- `GET /api/quotes?symbols=NVDA,TSLA`
+- `GET /api/details?symbol=NVDA`
+- `GET /api/diagnostics?symbols=NVDA,TSLA`
+- `GET /api/diagnostics.csv?symbols=NVDA,TSLA`
+
+## Reports
+
+- [Root cause analysis](docs/ROOT_CAUSE_ANALYSIS.md)
+- [Provider capability matrix](docs/PROVIDER_CAPABILITY_MATRIX.md)
+- [Change percentage audit](docs/CHANGE_PERCENTAGE_AUDIT.md)
+- [Overnight verification](docs/OVERNIGHT_VERIFICATION.md)
+- [Test report](docs/TEST_REPORT.md)
+- [Operations and rollback](docs/OPERATIONS.md)
+- [Release status](docs/RELEASE_STATUS.md)
+
+This branch is not release-ready until extended-hours and overnight live gates are observed in their actual sessions. Do not merge it to `main` solely because unit tests pass.
