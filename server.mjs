@@ -4,22 +4,30 @@ import {fileURLToPath} from 'node:url';
 import YahooFinance from 'yahoo-finance2';
 // Yahoo's own quote page requests overnightPrice=true. Keep the library's existing
 // authentication/cookie handling and change only the quote URL, never other hosts.
-const rawExtended=new Map();
-const extendedFields=['overnightMarketPrice','overnightMarketTime','overnightMarketChangePercent','postMarketPrice','postMarketTime','postMarketChangePercent','preMarketPrice','preMarketTime','preMarketChangePercent','extendedMarketPrice','extendedMarketTime','extendedMarketChangePercent'];
+const rawExtended=new Map(),rawSummary=new Map(),quoteDiagnostics=new Map();
+let quoteRequests=0,summaryRequests=0,summaryCursor=0,summaryPauseUntil=0;
+const summaryAttempts=new Map();
+const extendedFields=['overnightMarketPrice','overnightMarketTime','overnightMarketChangePercent','postMarketPrice','postMarketTime','postMarketChangePercent','preMarketPrice','preMarketTime','preMarketChangePercent','extendedMarketPrice','extendedMarketTime','extendedMarketChangePercent','fulldayPrice','fulldayChangePercent','fulldayTime','marketState'];
 const unwrap=v=>v&&typeof v==='object'&&'raw' in v?v.raw:v;
 function quoteUrl(input){
  const u=new URL(typeof input==='string'||input instanceof URL?input:input.url);
- if(!['query1.finance.yahoo.com','query2.finance.yahoo.com'].includes(u.hostname)||u.pathname!=='/v7/finance/quote'||u.protocol!=='https:')return null;
+ if(!['query1.finance.yahoo.com','query2.finance.yahoo.com'].includes(u.hostname)||!(u.pathname==='/v7/finance/quote'||u.pathname.startsWith('/v10/finance/quoteSummary/'))||u.protocol!=='https:')return null;
  u.searchParams.set('overnightPrice','true');
- if(u.searchParams.has('fields'))u.searchParams.set('fields',[...new Set([...u.searchParams.get('fields').split(','),...extendedFields])].join(','));
+ if(u.pathname==='/v7/finance/quote'&&u.searchParams.has('fields'))u.searchParams.set('fields',[...new Set([...u.searchParams.get('fields').split(','),...extendedFields])].join(','));
  return u;
 }
 async function quoteFetch(input,init){
  const u=quoteUrl(input);
+ if(u){if(u.pathname==='/v7/finance/quote')quoteRequests++;else summaryRequests++;}
  const response=await globalThis.fetch(u?(input instanceof Request?new Request(u,input):u):input,init);
+ if(u&&u.pathname.startsWith('/v10/finance/quoteSummary/')&&response.status===429)summaryPauseUntil=Date.now()+30*60000;
  if(u&&response.ok){
   // Retain only price/time fields before library validation; no cookies, crumb, or secrets.
-  try{const body=await response.clone().json();for(const q of body.quoteResponse?.result||[]){if(typeof q.symbol!=='string')continue;const fields={};for(const k of extendedFields)if(q[k]!=null)fields[k]=unwrap(q[k]);rawExtended.set(q.symbol,fields);}}catch{}
+  try{const body=await response.clone().json();
+  const isSummary=u.pathname.startsWith('/v10/finance/quoteSummary/');
+  const records=isSummary?(body.quoteSummary?.result||[]).map(r=>r.price).filter(Boolean):body.quoteResponse?.result||[];
+  for(const q of records){const symbol=q.symbol|| (isSummary?decodeURIComponent(u.pathname.split('/').at(-1)):null);if(typeof symbol!=='string')continue;const fields={};for(const k of extendedFields)if(q[k]!=null)fields[k]=unwrap(q[k]);(isSummary?rawSummary:rawExtended).set(symbol,fields);}
+ }catch{}
  }
  return response;
 }
@@ -94,6 +102,43 @@ function normalise(q){
  }
  return result;
 }
+
+function newestPoint(q){return [q?.regular,q?.pre,q?.post,q?.overnight,q?.extended].filter(p=>p&&number(p.price)&&p.time).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))[0]}
+function currentNight(p,now=Date.now()){
+ if(!p||!overnightWindow(now)||!overnightWindow(p.time))return false;
+ const t=Date.parse(p.time),m=minutes(now),elapsed=(m>=1200?m-1200:m+240)*60000+(now%60000);
+ return t<=now+60000&&t>=now-elapsed-60000;
+}
+function mergeSummary(q,summary,raw,symbol,now=Date.now()){
+ const r=normalise({...mergeRaw(summary,raw),symbol,market:'us_market',quoteType:summary.quoteType||'EQUITY'});
+ const p=newestPoint(r),prior=newestPoint(q);
+ if(!currentNight(p,now)||prior&&Date.parse(prior.time)>=Date.parse(p.time))return false;
+ q.extended={...p,source:'Yahoo quoteSummary · '+p.source.replace(/^Yahoo\s*/,'')};
+ if(r.overnight&&Date.parse(r.overnight.time)===Date.parse(p.time))q.overnight={...r.overnight,source:'Yahoo quoteSummary · overnight'};
+ return true;
+}
+async function supplementNight(symbols,quotes){
+ if(!overnightWindow(Date.now()))return '';
+ if(Date.now()<summaryPauseUntil)return 'Alternate Yahoo feed paused after rate limit';
+ const eligible=symbols.filter(s=>quotes[s]?.usOvernightEligible&&!currentNight(newestPoint(quotes[s])));
+ if(!eligible.length)return '';
+ // Least recently tried first, bounded to six per refresh across the entire watchlist.
+ const chosen=eligible.sort((a,b)=>(summaryAttempts.get(a)||0)-(summaryAttempts.get(b)||0)).slice(0,6);
+ let improved=0,attempted=0,failed=0;
+ for(let i=0;i<chosen.length&&Date.now()>=summaryPauseUntil;i+=2){
+  await Promise.all(chosen.slice(i,i+2).map(async symbol=>{
+   summaryAttempts.set(symbol,Date.now());attempted++;rawSummary.delete(symbol);
+   const d=quoteDiagnostics.get(symbol)||{};
+   try{const result=await yahoo.quoteSummary(symbol,{modules:['price']});const p=result?.price;
+    const fields=rawSummary.get(symbol)||{};
+    if(p&&mergeSummary(quotes[symbol],p,fields,symbol))improved++;
+    quoteDiagnostics.set(symbol,{...d,summaryCheckedAt:new Date().toISOString(),summaryFields:fields,summaryLatest:p?newestPoint(normalise({...mergeRaw(p,fields),symbol,market:'us_market',quoteType:p.quoteType||'EQUITY'}))||null:null});
+   }catch(e){failed++;const msg=String(e.message).slice(0,120);if(/\b429\b|too many requests/i.test(msg))summaryPauseUntil=Date.now()+30*60000;quoteDiagnostics.set(symbol,{...d,summaryCheckedAt:new Date().toISOString(),summaryError:msg});}
+  }));
+ }
+ return 'Alternate Yahoo quoteSummary: '+improved+'/'+attempted+' newer night quotes'+(failed?' · '+failed+' errors':'')+' · '+eligible.length+' missing at start (rotating checks)';
+}
+
 async function alpaca(symbols,quotes){
  const key=process.env.APCA_API_KEY_ID,secret=process.env.APCA_API_SECRET_KEY;
  if(!key||!secret||!overnightWindow(Date.now()))return '';
@@ -124,11 +169,12 @@ async function getQuotes(symbols){
    const quotes={},errors=[];
    for(let i=0;i<missing.length;i+=25){
     try{const batch=missing.slice(i,i+25);rawExtended.clear();const result=await yahoo.quote(batch);
-    for(const q of Array.isArray(result)?result:[result])if(q?.symbol&&batch.includes(q.symbol))quotes[q.symbol]=normalise(mergeRaw(q,rawExtended.get(q.symbol)));
+    for(const q of Array.isArray(result)?result:[result])if(q?.symbol&&batch.includes(q.symbol)){const raw=rawExtended.get(q.symbol);quotes[q.symbol]=normalise(mergeRaw(q,raw));quoteDiagnostics.set(q.symbol,{...quoteDiagnostics.get(q.symbol),batchCheckedAt:new Date().toISOString(),batchFields:raw||{},batchLatest:newestPoint(quotes[q.symbol])||null});}
     }catch(e){errors.push(String(e.message).slice(0,150));}
    }
    if(errors.length)warning='Some quote batches failed: '+errors[0];
    const ow=await alpaca(missing,quotes);if(ow)warning+=(warning?' · ':'')+ow;
+   const alternate=await supplementNight(missing,quotes);if(alternate)warning+=(warning?' · ':'')+alternate;
    for(const [s,q] of Object.entries(quotes)){
     const old=cache.get(s)?.quote;
     for(const kind of ['regular','pre','post','overnight','extended'])if(old?.[kind]&&(!q[kind]||Date.parse(old[kind].time)>Date.parse(q[kind].time)))q[kind]=old[kind];
@@ -141,9 +187,9 @@ async function getQuotes(symbols){
  const now=Date.now();
  const eligible=Object.values(quotes).filter(q=>q.usOvernightEligible);
  const activeNight=overnightWindow(now);
- const nightObserved=eligible.filter(q=>[q.overnight,q.extended].some(p=>p&&overnightWindow(p.time)&&now-Date.parse(p.time)>=-60000&&now-Date.parse(p.time)<8*3600000)).length;
+ const nightObserved=eligible.filter(q=>currentNight(newestPoint(q),now)).length;
  if(activeNight&&eligible.length)warning+=(warning?' · ':'')+'Overnight-window timestamps: '+nightObserved+'/'+eligible.length+' eligible US symbols; missing night quotes retain prior prices';
- return {fetchedAt:new Date().toISOString(),quotes,warning,version:'1.2.1',overnight:{active:activeNight,eligible:eligible.length,observed:nightObserved}};
+ return {fetchedAt:new Date().toISOString(),quotes,warning,version:'1.2.2',overnight:{active:activeNight,eligible:eligible.length,observed:nightObserved}};
 }
 const detailCache=new Map();
 function chartSeries(result){
@@ -185,9 +231,10 @@ const server=createServer(async(req,res)=>{
  if(req.method!=='GET'||req.headers.host!==host+':'+port&&req.headers.host!=='localhost:'+port){res.writeHead(403);return res.end('Forbidden')}
  const u=new URL(req.url,'http://'+host+':'+port);
  if(u.pathname==='/'||u.pathname==='/index.html'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html)}
- if(!['/api/quotes','/api/details'].includes(u.pathname)){res.writeHead(404);return res.end('Not found')}
+ if(!['/api/quotes','/api/details','/api/diagnostics'].includes(u.pathname)){res.writeHead(404);return res.end('Not found')}
  const symbols=[...new Set((u.searchParams.get('symbols')||'').toUpperCase().split(',').filter(s=>/^[A-Z0-9^=.-]{1,20}$/.test(s)))].slice(0,100);
  if(!symbols.length){res.writeHead(400);return res.end('No symbols')}
+ if(u.pathname==='/api/diagnostics'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({version:'1.2.2',quoteRequests,summaryRequests,night:overnightWindow(Date.now()),summaryPauseUntil:summaryPauseUntil?new Date(summaryPauseUntil).toISOString():null,symbols:Object.fromEntries(symbols.map(s=>[s,quoteDiagnostics.get(s)||null]))},null,2))}
  try{
   const job=queue.then(()=>u.pathname==='/api/details'?getDetails(symbols.slice(0,6)):getQuotes(symbols));queue=job.catch(()=>{});
   const result=await job;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
