@@ -2,7 +2,40 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import YahooFinance from 'yahoo-finance2';
-const yahoo=new YahooFinance();
+// Yahoo's own quote page requests overnightPrice=true. Keep the library's existing
+// authentication/cookie handling and change only the quote URL, never other hosts.
+const rawExtended=new Map();
+const extendedFields=['overnightMarketPrice','overnightMarketTime','overnightMarketChangePercent','postMarketPrice','postMarketTime','postMarketChangePercent','preMarketPrice','preMarketTime','preMarketChangePercent','extendedMarketPrice','extendedMarketTime','extendedMarketChangePercent'];
+const unwrap=v=>v&&typeof v==='object'&&'raw' in v?v.raw:v;
+function quoteUrl(input){
+ const u=new URL(typeof input==='string'||input instanceof URL?input:input.url);
+ if(!['query1.finance.yahoo.com','query2.finance.yahoo.com'].includes(u.hostname)||u.pathname!=='/v7/finance/quote'||u.protocol!=='https:')return null;
+ u.searchParams.set('overnightPrice','true');
+ if(u.searchParams.has('fields'))u.searchParams.set('fields',[...new Set([...u.searchParams.get('fields').split(','),...extendedFields])].join(','));
+ return u;
+}
+async function quoteFetch(input,init){
+ const u=quoteUrl(input);
+ const response=await globalThis.fetch(u?(input instanceof Request?new Request(u,input):u):input,init);
+ if(u&&response.ok){
+  // Retain only price/time fields before library validation; no cookies, crumb, or secrets.
+  try{const body=await response.clone().json();for(const q of body.quoteResponse?.result||[]){if(typeof q.symbol!=='string')continue;const fields={};for(const k of extendedFields)if(q[k]!=null)fields[k]=unwrap(q[k]);rawExtended.set(q.symbol,fields);}}catch{}
+ }
+ return response;
+}
+function mergeRaw(q,raw){
+ if(!raw)return q;
+ const out={...q};
+ for(const prefix of ['overnight','post','pre','extended']){
+  const pk=prefix+'MarketPrice',tk=prefix+'MarketTime',ck=prefix+'MarketChangePercent';
+  const p=quotePoint(raw[pk],raw[tk],'Yahoo raw');
+  if(p&&(!quotePoint(q[pk],q[tk],'Yahoo')||Date.parse(p.time)>=Date.parse(iso(q[tk])))){
+   out[pk]=raw[pk];out[tk]=raw[tk];if(number(raw[ck]))out[ck]=raw[ck];
+  }
+ }
+ return out;
+}
+const yahoo=new YahooFinance({fetch:quoteFetch});
 const host='127.0.0.1',port=8787;
 const cache=new Map();
 let queue=Promise.resolve();
@@ -21,7 +54,7 @@ function normalise(q){
  const us=q.market==='us_market'&&['EQUITY','ETF'].includes(q.quoteType);
  const positive=n=>number(n)&&n>0?n:null;
  const low=positive(q.regularMarketDayLow),high=positive(q.regularMarketDayHigh);
- const result={dayLow:low,dayHigh:high,weekLow:positive(q.fiftyTwoWeekLow),weekHigh:positive(q.fiftyTwoWeekHigh),divPayment:iso(q.dividendDate),earnings:iso(q.earningsTimestamp??q.earningsTimestampStart),earningsEnd:iso(q.earningsTimestampEnd),earningsEstimated:q.isEarningsDateEstimate===true,currency:q.symbol.endsWith('=X')?'FX':q.quoteType==='INDEX'?'PTS':q.currency||'',state:q.marketState||'UNKNOWN',regular,pre:null,post:null,overnight:null,extended:null};
+ const result={dayLow:low,dayHigh:high,weekLow:positive(q.fiftyTwoWeekLow),weekHigh:positive(q.fiftyTwoWeekHigh),divPayment:iso(q.dividendDate),earnings:iso(q.earningsTimestamp??q.earningsTimestampStart),earningsEnd:iso(q.earningsTimestampEnd),earningsEstimated:q.isEarningsDateEstimate===true,currency:q.symbol.endsWith('=X')?'FX':q.quoteType==='INDEX'?'PTS':q.currency||'',state:q.marketState||'UNKNOWN',usOvernightEligible:us,regular,pre:null,post:null,overnight:null,extended:null};
  const candidates=[
   ['pre',quotePoint(q.preMarketPrice,q.preMarketTime,'Yahoo pre-market')],
   ['post',quotePoint(q.postMarketPrice,q.postMarketTime,'Yahoo post-market')],
@@ -90,8 +123,8 @@ async function getQuotes(symbols){
   try{
    const quotes={},errors=[];
    for(let i=0;i<missing.length;i+=25){
-    try{const batch=missing.slice(i,i+25),result=await yahoo.quote(batch);
-    for(const q of Array.isArray(result)?result:[result])if(q?.symbol&&batch.includes(q.symbol))quotes[q.symbol]=normalise(q);
+    try{const batch=missing.slice(i,i+25);rawExtended.clear();const result=await yahoo.quote(batch);
+    for(const q of Array.isArray(result)?result:[result])if(q?.symbol&&batch.includes(q.symbol))quotes[q.symbol]=normalise(mergeRaw(q,rawExtended.get(q.symbol)));
     }catch(e){errors.push(String(e.message).slice(0,150));}
    }
    if(errors.length)warning='Some quote batches failed: '+errors[0];
@@ -105,7 +138,12 @@ async function getQuotes(symbols){
   }catch(e){warning='Yahoo request failed; any retained quotes are historical. '+String(e.message).slice(0,180)}
  }
  const quotes=Object.fromEntries(symbols.filter(s=>cache.has(s)).map(s=>[s,cache.get(s).quote]));
- return {fetchedAt:new Date().toISOString(),quotes,warning};
+ const now=Date.now();
+ const eligible=Object.values(quotes).filter(q=>q.usOvernightEligible);
+ const activeNight=overnightWindow(now);
+ const nightObserved=eligible.filter(q=>[q.overnight,q.extended].some(p=>p&&overnightWindow(p.time)&&now-Date.parse(p.time)>=-60000&&now-Date.parse(p.time)<8*3600000)).length;
+ if(activeNight&&eligible.length)warning+=(warning?' · ':'')+'Overnight-window timestamps: '+nightObserved+'/'+eligible.length+' eligible US symbols; missing night quotes retain prior prices';
+ return {fetchedAt:new Date().toISOString(),quotes,warning,version:'1.2.1',overnight:{active:activeNight,eligible:eligible.length,observed:nightObserved}};
 }
 const detailCache=new Map();
 function chartSeries(result){
