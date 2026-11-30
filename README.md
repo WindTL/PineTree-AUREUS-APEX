@@ -27,3 +27,6 @@ The previous Cloudflare worker code remains in Git history. The current worker.m
 ## Validation
 
 Rollback mock checks passed: 90 symbols, 13 columns, latest quote selection, legacy cloud endpoint ignored, and no cloud input/reference in the restored HTML. Live Yahoo connectivity and Cloudflare retirement deployment require verification.
+
+## v1.2.2 Overnight diagnostics
+During the overnight window, if the batch feed has no current-session price, the service checks up to six eligible symbols per refresh via Yahoo quoteSummary (price module), rotating across the entire watchlist, two at a time. A rate-limit response pauses the alternate feed for 30 minutes. Quote timestamps must be from the current overnight window and newer than the existing observation. The dashboard reports actual observed overnight coverage. Quote diagnostics displays price/time fields only, and never cookies or authentication tokens. No provider coverage is guaranteed. Five mock tests passed for alternate quote selection, old timestamp rejection and preserving regular price. Live retrieval on the user's computer is still unverified.
