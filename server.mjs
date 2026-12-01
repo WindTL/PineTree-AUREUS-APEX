@@ -6,6 +6,7 @@ import {classifySession,marketProfile} from './lib/market-time.mjs';
 import {diagnosticsRow,mergeQuoteSnapshots,normalizeYahooQuote} from './lib/unified-price-engine.mjs';
 import {YahooProvider} from './lib/yahoo-provider.mjs';
 import {createNightStream} from './night-stream.mjs';
+import {buildMarketSnapshot,snapshotFilename} from './lib/market-snapshot.mjs';
 
 const VERSION='2.0.0',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
 const yahoo=new YahooProvider(),alpaca=new AlpacaProvider(),cache=new Map(),detailCache=new Map(),jobs=new Map();
@@ -81,9 +82,16 @@ const server=createServer(async(req,res)=>{
  const u=new URL(req.url,`http://${host}:${port}`);
  if(u.pathname==='/'||u.pathname==='/index.html'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html);}
  if(u.pathname==='/api/health')return sendJson(res,200,{status:'ok',version:VERSION,providers:{yahoo:yahoo.status(),alpaca:alpaca.status()},cacheEntries:cache.size});
- const allowed=['/api/quotes','/api/details','/api/diagnostics','/api/diagnostics.csv'];if(!allowed.includes(u.pathname)){res.writeHead(404);return res.end('Not found');}
+ const allowed=['/api/quotes','/api/details','/api/diagnostics','/api/diagnostics.csv','/api/export/market-prices.json'];if(!allowed.includes(u.pathname)){res.writeHead(404);return res.end('Not found');}
  const symbols=symbolsFrom(u);if(!symbols.length)return sendJson(res,400,{error:'No valid symbols'});
  try{
+  if(u.pathname==='/api/export/market-prices.json'){
+   const requestStarted=Date.now();
+   const result=await once('/api/quotes:'+symbols.join(','),()=>refreshQuotes(symbols));
+   const now=Date.now(),snapshot=buildMarketSnapshot(symbols,result,{requestStarted,now});
+   res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="'+snapshotFilename(now)+'"'});
+   return res.end(JSON.stringify(snapshot,null,2));
+  }
   if(u.pathname==='/api/diagnostics'||u.pathname==='/api/diagnostics.csv'){
    const value=diagnostics(symbols);if(u.pathname.endsWith('.csv')){res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="aureus-diagnostics.csv"'});return res.end(csv(value));}return sendJson(res,200,value);
   }
