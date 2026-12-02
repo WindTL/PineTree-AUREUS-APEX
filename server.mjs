@@ -2,14 +2,16 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {AlpacaProvider} from './lib/alpaca-provider.mjs';
-import {classifySession,marketProfile} from './lib/market-time.mjs';
-import {diagnosticsRow,mergeQuoteSnapshots,normalizeYahooQuote} from './lib/unified-price-engine.mjs';
+import {classifySession,marketProfile,expectedReferenceDay,dateKey} from './lib/market-time.mjs';
+import {diagnosticsRow,mergeQuoteSnapshots,normalizeYahooQuote,chartFallbackCandidates} from './lib/unified-price-engine.mjs';
 import {YahooProvider} from './lib/yahoo-provider.mjs';
 import {createNightStream} from './night-stream.mjs';
 import {buildMarketSnapshot,snapshotFilename} from './lib/market-snapshot.mjs';
 
-const VERSION='2.0.0',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
-const yahoo=new YahooProvider(),alpaca=new AlpacaProvider(),cache=new Map(),detailCache=new Map(),jobs=new Map();
+const VERSION='2.0.1',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
+const yahoo=new YahooProvider(),alpaca=new AlpacaProvider(),cache=new Map(),detailCache=new Map(),jobs=new Map(),chartAttempts=new Map();
+let refreshQueue=Promise.resolve(),chartPauseUntil=0;
+function queuedRefresh(symbols){const task=refreshQueue.then(()=>refreshQuotes(symbols));refreshQueue=task.catch(()=>{});return task;}
 const usProfile=marketProfile({symbol:'AAPL',quoteType:'EQUITY',market:'us_market',exchange:'NMS',currency:'USD'});
 const isCurrentNight=(time,now)=>classifySession(time,usProfile)==='OVERNIGHT'&&classifySession(now,usProfile)==='OVERNIGHT';
 const nightStream=createNightStream(isCurrentNight,{enabled:process.env.AUREUS_ENABLE_UNOFFICIAL_STREAM==='1'});
@@ -28,19 +30,40 @@ async function refreshQuotes(symbols){
   const rawMap=collected.quotes,eligible=[...rawMap].filter(([,raw])=>marketProfile(raw).supportsOvernight).map(([s])=>s);
   nightStream.watch(eligible);
   const optional=await alpaca.collect(missing,rawMap);if(optional.warning)warnings.push(optional.warning);
+  const fallback=new Map(),needsRecovery=[];
   for(const symbol of missing){
    const raw=rawMap.get(symbol);if(!raw)continue;
-   const extra=[...(optional.candidates.get(symbol)||[]),...currentStreamCandidates(symbol)];
-   const quote=normalizeYahooQuote(raw,{now,fetchedTimestamp:now,extraCandidates:extra}),old=cache.get(symbol)?.quote;
-   cache.set(symbol,{quote:mergeQuoteSnapshots(old,quote),fetchedAt:now});
+   const q=normalizeYahooQuote(raw,{now:Date.now()}),old=cache.get(symbol)?.quote;
+   const merged=mergeQuoteSnapshots(old,q,Date.now()),p=merged.profile;
+   const refDay=merged.latest?expectedReferenceDay(merged.latest.quoteTimestamp,p,merged.latest.session):null;
+   const missingRegular=['US_EQUITY','CA_EQUITY','INDEX'].includes(p.kind)&&(!merged.regular||(refDay&&['PRE_MARKET','AFTER_HOURS','OVERNIGHT'].includes(merged.latest?.session)&&dateKey(merged.regular.quoteTimestamp,p.zone)!==refDay));
+   if(!merged.latest||missingRegular)needsRecovery.push(symbol);
+  }
+  // Limit repair requests, honour the Yahoo circuit/rate-limit, and rotate fairly.
+  const chosen=needsRecovery.filter(s=>!chartAttempts.has(s)||Date.now()-chartAttempts.get(s)>300000).sort((a,b)=>(chartAttempts.get(a)||0)-(chartAttempts.get(b)||0)).slice(0,6);
+  for(const symbol of chosen){
+   if(!yahoo.available()||Date.now()<chartPauseUntil)break;
+   chartAttempts.set(symbol,Date.now());
+   try{
+    const chart=await yahoo.chart(symbol,{period1:new Date(Date.now()-7*86400000),interval:'5m',includePrePost:false});
+    const candidates=chartFallbackCandidates(rawMap.get(symbol),chart,Date.now());
+    fallback.set(symbol,candidates);
+   }catch(e){const message=String(e.message).slice(0,120);warnings.push('Chart recovery '+symbol+': '+message);if(/429|too many requests/i.test(message)){chartPauseUntil=Date.now()+30*60000;break;}}
+  }
+  for(const [s,t] of chartAttempts)if(Date.now()-t>86400000)chartAttempts.delete(s);
+  for(const symbol of missing){
+   const raw=rawMap.get(symbol);if(!raw)continue;
+   const extra=[...(optional.candidates.get(symbol)||[]),...currentStreamCandidates(symbol),...(fallback.get(symbol)||[])];
+   const observedAt=Date.now(),quote=normalizeYahooQuote(raw,{now:observedAt,fetchedTimestamp:observedAt,extraCandidates:extra}),old=cache.get(symbol)?.quote;
+   cache.set(symbol,{quote:mergeQuoteSnapshots(old,quote,observedAt),fetchedAt:observedAt});
   }
   for(const symbol of missing.filter(s=>!rawMap.has(s)))if(!cache.has(symbol)){const quote=normalizeYahooQuote({symbol},{now,fetchedTimestamp:now,providerUnavailable:true});cache.set(symbol,{quote,fetchedAt:now});}
  }
- const quotes=Object.fromEntries(symbols.map(s=>[s,cache.get(s)?.quote]).filter(([,q])=>q));
+ const quotes=Object.fromEntries(symbols.map(s=>{const q=cache.get(s)?.quote;return [s,q?mergeQuoteSnapshots(null,q,Date.now()):null]}).filter(([,q])=>q));
  for(const [symbol,entry] of cache)if(now-entry.fetchedAt>7*86400000)cache.delete(symbol);
  if(cache.size>300)for(const [symbol] of [...cache].sort((a,b)=>a[1].fetchedAt-b[1].fetchedAt).slice(0,cache.size-300))cache.delete(symbol);
- const rows=Object.values(quotes),latest=rows.filter(q=>q.latest),current=rows.filter(q=>q.latest?.session===q.currentSession);
- return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT').length}};
+ const rows=Object.values(quotes),latest=rows.filter(q=>q.latest),current=rows.filter(q=>q.latest&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus));
+ return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
 }
 
 function chartSeries(result){
@@ -87,7 +110,7 @@ const server=createServer(async(req,res)=>{
  try{
   if(u.pathname==='/api/export/market-prices.json'){
    const requestStarted=Date.now();
-   const result=await once('/api/quotes:'+symbols.join(','),()=>refreshQuotes(symbols));
+   const result=await once('/api/quotes:'+symbols.join(','),()=>queuedRefresh(symbols));
    const now=Date.now(),snapshot=buildMarketSnapshot(symbols,result,{requestStarted,now});
    res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="'+snapshotFilename(now)+'"'});
    return res.end(JSON.stringify(snapshot,null,2));
@@ -95,7 +118,7 @@ const server=createServer(async(req,res)=>{
   if(u.pathname==='/api/diagnostics'||u.pathname==='/api/diagnostics.csv'){
    const value=diagnostics(symbols);if(u.pathname.endsWith('.csv')){res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="aureus-diagnostics.csv"'});return res.end(csv(value));}return sendJson(res,200,value);
   }
-  const key=`${u.pathname}:${symbols.join(',')}`,result=await once(key,()=>u.pathname==='/api/details'?getDetails(symbols.slice(0,12)):refreshQuotes(symbols));return sendJson(res,200,result);
+  const key=`${u.pathname}:${symbols.join(',')}`,result=await once(key,()=>u.pathname==='/api/details'?getDetails(symbols.slice(0,12)):queuedRefresh(symbols));return sendJson(res,200,result);
  }catch(error){return sendJson(res,502,{error:'Quote service unavailable',detail:String(error.message).slice(0,180)});}
 });
 
