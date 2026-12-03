@@ -65,7 +65,7 @@ Yahoo 的 quote 欄位可在雷達顯示財報候選日期、範圍與付款日�
 
 ## 驗證與操作
 
-- `npm.cmd test` 為原有行情回歸及新增情報規則測試。
+- `npm.cmd test` 在 Node 26.13.1 及 22.23.5 各通過 51 項，含工作區原有的一項研究工作流測試。
 - `node --test workflow\test\aureus-workflow.test.mjs` 可驗證工作區既有研究工作流。候選分支只提交網站升級。
 - `python scripts\test_terminal_ui.py --live --screenshots artifacts` 驗證 Edge 介面和本地篩選、排序、匯出、欄位、主題、時段、版面、CSV 及警報。固定測試行情與實盤瀏覽器分開執行。
 - 2026-12-03 的正常盤實測，NVDA、VOO、QQQ、^VIX 的 Yahoo Quote 與 Chart 均在匹配時間及價格容差內。實盤 UI 下載含 93 個代號。100 個自訂代號的瀏覽器測試產生 109 列，維持 watchlist 順序。
@@ -97,10 +97,10 @@ npm.cmd start
 | EXPORT_SCHEMA_PASS | PASS | 現行 v1.0 schema、保留原始順序、缺值、報價語義及匯率方向 |
 | SECURITY_CHECK_PASS | PASS | 本次本機 HTTP 與匯入邊界檢查 |
 | PERFORMANCE_CHECK_PASS | PENDING | 短測通過。長時間資源使用與實盤效能分佈尚未量測 |
-| WINDOWS_RUNTIME_PASS | PENDING | 8787、Node 26、服務重啟及瀏覽器下載通過。候選分支 BAT 冷啟動待驗證 |
+| WINDOWS_RUNTIME_PASS | PASS | Node 26、8787、服務重啟、原 BAT 冷啟動及 Edge 下載。Node 22 通過測試套件 |
 | LIVE_REGULAR_DATA_PASS | PASS | 2026-12-03 四個代號達 Yahoo 端點一致性條件 |
 | LIVE_EXTENDED_DATA_PASS | PENDING | 正常盤驗證期間尚未到盤前／盤後 |
 | LIVE_OVERNIGHT_DATA_PASS | PENDING | 正常盤驗證期間尚未到真正隔夜時段 |
 | RELEASE_READY | PENDING | 候選分支交付。保留發布門檻 |
 
-尚待補驗的其他情境包括 Node 22 實機、不同券商或獨立交易所報價交叉比對、特殊臨時休市，以及免費供應商的區間／隔夜覆蓋。Issuer-confirmed 財報、股息和企業行動調整資料依可取得來源或本地匯入。此候選版點擊路徑和更新時間已實測，3／10／30／60 秒的日常掃描目標尚未進行使用者時限測試。
+尚待補驗的其他情境包括不同券商或獨立交易所報價交叉比對、特殊臨時休市，以及免費供應商的區間／隔夜覆蓋。發行人已確認的財報、股息和企業行動調整資料依可取得來源或本地匯入。此候選版點擊路徑和更新時間已實測，3／10／30／60 秒的日常掃描目標尚未進行使用者時限測試。

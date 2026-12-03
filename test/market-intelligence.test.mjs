@@ -140,6 +140,7 @@ test('alerts deduplicate across observations, preserve acknowledgement and resol
   const conditions=collectAlerts(model);
   assert.ok(conditions.some(x=>x.rule==='vix'));
   assert.ok(conditions.some(x=>x.rule==='move-up'));
+  assert.ok(collectAlerts(model,{provider:{chartPaused:true}}).some(x=>x.rule==='chart-rate-limit'));
   const record=reconcileAlerts({},conditions,now), id=conditions[0].id;
   record[id].action='acknowledged';
   const unchanged=reconcileAlerts(record,conditions,now+60000);

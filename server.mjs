@@ -34,6 +34,9 @@ function safeWarning(value){
  return String(value).replace(/https?:\/\/[^\s"']+/gi,'[provider URL]')
   .replace(/\b(crumb|cookies?|authorization|api[_-]?key|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').slice(0,1500);
 }
+function pauseChartOnLimit(error){
+ if(/429|too many requests/i.test(String(error.message)))chartPauseUntil=Math.max(chartPauseUntil,Date.now()+30*60000);
+}
 
 async function refreshQuotes(symbols){
  const now=Date.now(),missing=symbols.filter(s=>!cache.has(s)||now-cache.get(s).fetchedAt>CACHE_MS),warnings=[];
@@ -76,7 +79,7 @@ async function refreshQuotes(symbols){
  if(cache.size>300)for(const [symbol] of [...cache].sort((a,b)=>a[1].fetchedAt-b[1].fetchedAt).slice(0,cache.size-300))cache.delete(symbol);
  const rows=Object.values(quotes),latest=rows.filter(q=>q.latest),current=rows.filter(q=>q.latest&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus));
  const health=yahoo.status();
- return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean).map(safeWarning))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},provider:{status:health.status,paused:Boolean(health.pauseUntil),averageResponseTimeMs:health.averageResponseTimeMs},stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
+ return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean).map(safeWarning))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},provider:{status:health.status,paused:Boolean(health.pauseUntil),chartPaused:Date.now()<chartPauseUntil,averageResponseTimeMs:health.averageResponseTimeMs},stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
 }
 
 function chartSeries(result){
@@ -89,11 +92,11 @@ function chartSeries(result){
 async function getDetail(symbol){
  const old=detailCache.get(symbol),now=Date.now();let value=old?.value||{},chartAt=old?.chartAt||0,divAt=old?.divAt||0;
  if(!yahoo.available(now)||now<chartPauseUntil)return {...value,chartError:'Chart service is paused'};
- if(now-chartAt>300000){try{const chart=await yahoo.chart(symbol,{period1:new Date(now-7*86400000),interval:'5m',includePrePost:false});value={...value,chart:chartSeries(chart),chartError:null};}catch{value={...value,chartError:'Chart unavailable'};}chartAt=now;}
- if(now-divAt>86400000){
+ if(now-chartAt>300000){try{const chart=await yahoo.chart(symbol,{period1:new Date(now-7*86400000),interval:'5m',includePrePost:false});value={...value,chart:chartSeries(chart),chartError:null};}catch(error){pauseChartOnLimit(error);value={...value,chartError:'Chart unavailable'};}chartAt=now;}
+ if(now-divAt>86400000&&Date.now()>=chartPauseUntil&&yahoo.available()){
   try{const q=cache.get(symbol)?.quote;if(q?.currency==='PTS'||symbol.endsWith('=X')||symbol.endsWith('-USD'))value={...value,divShare:null,divExDate:null};
    else{const d=await yahoo.chart(symbol,{period1:new Date(now-366*86400000),interval:'1d',includePrePost:false,events:'div'}),raw=d.events?.dividends||[],divs=(Array.isArray(raw)?raw:Object.values(raw)).map(x=>({amount:x.amount,time:iso(x.date)})).filter(x=>number(x.amount)&&x.amount>=0&&x.time&&Date.parse(x.time)<=now).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));value={...value,divShare:divs[0]?.amount??null,divExDate:divs[0]?.time??null,divError:null};}
-  }catch{value={...value,divError:'Distribution unavailable'};}divAt=now;
+  }catch(error){pauseChartOnLimit(error);value={...value,divError:'Distribution unavailable'};}divAt=now;
  }
  detailCache.delete(symbol);
  detailCache.set(symbol,{value,chartAt,divAt});
@@ -130,7 +133,7 @@ async function getHistory(symbol, range) {
   if(historyCache.size>120) historyCache.delete(historyCache.keys().next().value);
   return chart;
  } catch(error) {
-  if(/429|too many requests/i.test(String(error.message))) chartPauseUntil=Math.max(chartPauseUntil,Date.now()+30*60000);
+  pauseChartOnLimit(error);
   throw error;
  } finally { historyBusy = false; }
 }

@@ -362,7 +362,8 @@ export function createTerminal(bridge) {
       ['Historical',q.HISTORICAL],['Stale',q.STALE],['Missing',q.NO_QUOTE],['Unverified',q.UNVERIFIED],['Unsupported session',q.SESSION_NOT_SUPPORTED],
       ['Provider unavailable',q.PROVIDER_UNAVAILABLE],['API time',number(metadata.responseMs)?Math.round(metadata.responseMs)+' ms':'—'],
       ['Yahoo avg. request',number(provider?.averageResponseTimeMs)?provider.averageResponseTimeMs+' ms':'—'],
-      ['Yahoo provider',provider?.status || '—'],['Rate limit',provider?.paused?'PAUSED':provider?.status?'Normal':'—']];
+      ['Yahoo provider',provider?.status || '—'],['Rate limit',provider?.paused?'PAUSED':provider?.status?'Normal':'—'],
+      ['Chart backoff',provider?.chartPaused?'PAUSED':provider?.status?'Normal':'—']];
     $('qualityBody').innerHTML='<div class="quality-grid">'+metrics.map(([label,value])=>'<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('')+'</div>'+
       (r?'<p class="block-note">'+esc(readinessText(r))+'</p>':'')+
       (previousState?'<p class="micro">Previous refresh · '+esc(time(new Date(previousState.time).toISOString())+' · '+previousState.tone+' · '+previousState.latest+' valid prices')+'</p>':'')+
