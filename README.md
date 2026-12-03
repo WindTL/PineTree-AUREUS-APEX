@@ -1,6 +1,10 @@
-# AUREUS APEX v2.0 — Market Data Integrity & Unified Price Engine
+# AUREUS APEX v3.0 — Sovereign Flagship Command Center
 
-A local Windows market dashboard that prefers an honest `N/A` over an unverified price. The service binds to `127.0.0.1`, uses no paid API or cloud runtime, and keeps the original 90-symbol watchlist and 13 sortable columns.
+帝金旗艦指揮中心 · See What Matters. Understand the Market. Stay Ahead.
+
+A local Windows market dashboard with a shared quote snapshot, rule-based market intelligence, and V10.1 downloads. It keeps the original 90-symbol watchlist, all 13 legacy sortable columns, CSV import, browser quote cache, diagnostics, and the existing Node market-data engine. The default endpoint is `127.0.0.1:8787`. The upgrade adds no paid APIs, cloud services, or runtime dependencies.
+
+The [v3.0 candidate notes](docs/V3_FLAGSHIP.md) list release gates, scoring and alert rules, verification, and rollback. Install the candidate only from `feature/v3.0-sovereign-flagship` while the release gates are pending.
 
 ## Run on Windows
 
@@ -14,6 +18,15 @@ npm.cmd start
 ```
 
 Open <http://127.0.0.1:8787/>. The BAT checks Git and Node, installs missing dependencies, prevents a duplicate listener on port 8787, waits for `/api/health`, and opens the browser. It does not change Defender or PowerShell policy.
+
+## Using the terminal
+
+- **Market overview** shows the Eastern session clock, benchmark cards, VIX observation band, and current export readiness.
+- **Smart summary, breadth, movers and heatmap** use the selected comparison session. Coverage belongs to the watchlist. Historical leaderboards identify their session and date.
+- **Priority queue** shows information priority and individual score explanations. Use **Data Issues** for missing or suspect quotes. **Core Watch** is a personal observation tag.
+- **Watchlist** combines text, group, and quick filters. Open a symbol, row, or heatmap tile for session prices, quote provenance, events, benchmarks, and on-demand historical charts.
+- **Settings** offers five themes, four dashboards, Focus Mode, widget ordering, column presets and pins, groups, alert rules, and history retention. Browser notifications require browser permission. Local high-alert sound is off by default.
+- **Event radar** displays Yahoo earnings estimates and available dividend payment dates with their confidence. To supply confirmed dates or verified 52-week ranges, use **Settings → Sourced events & verified ranges**. The evidence format and data limitations are in the [candidate notes](docs/V3_FLAGSHIP.md).
 
 ## Integrity model
 
@@ -39,17 +52,20 @@ The former unofficial Yahoo WebSocket experiment is disabled by default. Set `AU
 npm.cmd test
 npm.cmd run audit:watchlist
 npm.cmd run validate:live -- --out artifacts\live-validation.json
+python scripts\test_terminal_ui.py --live --screenshots artifacts
 ```
 
-`validate:live` compares Yahoo Quote and Chart only when timestamps are within 120 seconds. It proves endpoint consistency, not independent exchange accuracy.
+`validate:live` compares Yahoo Quote with Chart metadata within 120 seconds for regular observations. During extended and overnight sessions it compares the validated observation with the matching one-minute chart bar's price range. This tests Yahoo endpoint consistency. Optional UI verification uses Python Playwright and Microsoft Edge. Python is unnecessary for running the dashboard.
 
 ## API
 
 - `GET /api/health`
 - `GET /api/quotes?symbols=NVDA,TSLA`
-- `GET /api/details?symbol=NVDA`
+- `GET /api/details?symbols=NVDA`
+- `GET /api/history?symbols=NVDA&range=3M`
 - `GET /api/diagnostics?symbols=NVDA,TSLA`
 - `GET /api/diagnostics.csv?symbols=NVDA,TSLA`
+- `GET /api/export/market-prices.json?symbols=NVDA,VOO&references=1`
 
 ## Reports
 
@@ -61,11 +77,13 @@ npm.cmd run validate:live -- --out artifacts\live-validation.json
 - [Operations and rollback](docs/OPERATIONS.md)
 - [Release status](docs/RELEASE_STATUS.md)
 
-This branch is not release-ready until extended-hours and overnight live gates are observed in their actual sessions. Do not merge it to `main` solely because unit tests pass.
+The v3.0 candidate release decision is recorded separately from historical v2.0 reports. See [v3.0 release gates](docs/V3_FLAGSHIP.md#release-gates).
 
 ## One-click export for AUREUS APEX V10.1
 
-Click **Download AUREUS V10.1** next to Refresh quotes. The local server runs its normal refresh path (including the existing 25-second cache, provider backoff, and request deduplication), then downloads one timestamped `AUREUS_APEX_Market_Prices_YYYY-MM-DD_HHMMSS_ET.json` file. Upload that file to the investment research project with today's holdings and activities. The export includes every requested watchlist symbol in original order, plus dashboard reference indices and USDCAD=X within the 100-symbol service cap; it ignores table filters and sort order. Missing symbols remain in the output with null values. Quote, fetch, and export timestamps are separate. Includes regular/pre/post/overnight/latest observations, reference price, percentage changes, provider metadata, export-time freshness checks, FX direction, and coverage. MIC stays null when unknown. Export does not guarantee a fresh trade or independently verified price; cached and historical data remain explicitly identifiable. No portfolio, order, or credential data is included. The file is a schema-aligned market-data input, not a validated trade recommendation. Endpoint: `/api/export/market-prices.json?symbols=NVDA,VOO,USDCAD=X`. Tests: `npm.cmd test` (includes `test/market-snapshot.test.mjs`). No additional dependency or BAT change is needed. Live Windows/browser download requires user verification.
+Click **Download AUREUS V10.1** next to Refresh. The download shares the in-flight refresh or invokes the normal cached refresh path, then uses the same schema builder as the server endpoint. It includes up to 100 watchlist symbols in original order plus up to nine supplemental references. Filters, sort order, and hidden columns have no effect on export scope. Unknown prices remain null. The filename is `AUREUS_APEX_Market_Prices_YYYY-MM-DD_HHMMSS_ET.json`.
+
+Schema `aureus_apex_market_snapshot` version `1.0` preserves the existing quote, session, timestamp, baseline, validation, FX, provenance, and coverage fields. The optional `intelligence` object contains rule-derived information and readiness. You can download `READY WITH WARNINGS` and `INCOMPLETE` snapshots. Upload the JSON to the research project with the Holdings Report CSV and Activities Export CSV. Holdings, activities, broker credentials, and order details stay outside the dashboard.
 
 ## v2.0.1 Missing quote repair
 
