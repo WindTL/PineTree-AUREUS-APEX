@@ -179,12 +179,14 @@ test('alerts deduplicate across observations, preserve acknowledgement and resol
 test('V10.1 scope allows 100 Watchlist symbols plus all reference symbols and missing rows',()=>{
   const watchlist=Array.from({length:100},(_,i)=>'TEST'+i);
   const scope=terminalSymbols(watchlist);
-  assert.equal(scope.length,109);
+  assert.equal(scope.length,110);
+  assert.ok(scope.includes('TEC.TO'));
+  assert.equal(terminalSymbols(['TEC.TO']).filter(symbol=>symbol==='TEC.TO').length,1);
   assert.deepEqual(scope.slice(0,100),watchlist);
   const snapshot=buildMarketSnapshot(scope,{version:'3.0.0',quotes:{VOO:regular('VOO')}},{now,requestStarted:now});
   assert.equal(snapshot.schema,'aureus_apex_market_snapshot');
   assert.equal(snapshot.schema_version,'1.0');
-  assert.equal(snapshot.quotes.length,109);
+  assert.equal(snapshot.quotes.length,110);
   assert.equal(snapshot.quotes[0].latest,null);
   const check=exportReadiness(snapshot,['TEST0']);
   assert.equal(check.status,'INCOMPLETE');

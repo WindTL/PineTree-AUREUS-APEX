@@ -13,12 +13,12 @@ from playwright.sync_api import expect, sync_playwright
 
 FIXED = "2026-12-03T19:30:00+00:00"
 MOD_OVERNIGHT = "2026-12-07T04:00:00+00:00"
-REFS = ["^GSPC", "^IXIC", "^VIX", "^VXN", "VOO", "NVDA", "USDCAD=X", "BTC-USD", "CADUSD=X"]
+REFS = ["^GSPC", "^IXIC", "^VIX", "^VXN", "VOO", "TEC.TO", "NVDA", "USDCAD=X", "BTC-USD", "CADUSD=X"]
 
 
 def fixture(symbol):
     prices = {"^GSPC": 7440, "^IXIC": 24910, "^VIX": 25, "^VXN": 32, "VOO": 681,
-              "NVDA": 150, "DIS": 109, "SPMO": 115, "QQQ": 644, "VFV.TO": 145.25, "CADUSD=X": .72, "BTC-USD": 52000}
+              "NVDA": 150, "DIS": 109, "SPMO": 115, "QQQ": 644, "VFV.TO": 145.25, "TEC.TO": 43.25, "CADUSD=X": .72, "BTC-USD": 52000}
     price = prices.get(symbol)
     if price is None:
         return {}
@@ -340,7 +340,8 @@ def fixture_test(browser, base, shots=None):
     page.locator("#search").fill("NVDA")
     downloaded = verify_download(page, 93)
     assert downloaded["quotes"][0]["symbol"] == "^VIX"
-    assert downloaded["quotes"][4]["symbol"] == "TEC.TO" and downloaded["quotes"][4]["latest"] is None
+    assert downloaded["quotes"][4]["symbol"] == "TEC.TO"
+    assert next(x for x in downloaded["quotes"] if x["symbol"] == "COST")["latest"] is None
     assert next(x for x in downloaded["quotes"] if x["symbol"] == "NVDA")["latest"]["quote_timestamp_meaning"] == "PROVIDER_OBSERVATION"
     assert abs(next(x for x in downloaded["fx_usd_cad"] if x["symbol"] == "CADUSD=X")["usd_cad"]-1/.72) < 1e-9
     page.locator("#quickFilter").select_option("all")
@@ -355,7 +356,10 @@ def fixture_test(browser, base, shots=None):
     expect(page.locator("#rows tr")).to_have_count(100)
     page.locator("#search").fill("TEST23")
     expect(page.locator("#rows tr")).to_have_count(1)
-    assert len(verify_download(page, 109)["quotes"]) == 109
+    custom_download = verify_download(page, 110)
+    assert sum(row["symbol"] == "TEC.TO" for row in custom_download["quotes"]) == 1
+    tec = page.locator("#cards [data-symbol='TEC.TO']")
+    expect(tec.locator("strong")).to_have_text("C$43.25")
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Page overflow at 390px"
     expect(page.locator(".saved-view-bar")).to_be_visible()

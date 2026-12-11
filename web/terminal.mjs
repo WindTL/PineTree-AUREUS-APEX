@@ -28,7 +28,7 @@ const options = (entries,value) => entries.map(([key,label])=>'<option value="'+
 const empty = label => '<p class="empty">'+esc(label)+'</p>';
 const symbolButton = (symbol,label=symbol) => '<button class="symbol-button" data-symbol="'+esc(symbol)+'">'+esc(label)+'</button>';
 const formatMove = n => '<span class="number '+color(n)+'">'+percent(n)+'</span>';
-const CARD_NAMES = {'^GSPC':'S&P 500','^IXIC':'Nasdaq Composite','^VIX':'VIX','^VXN':'VXN','VOO':'VOO','NVDA':'NVDA','USDCAD=X':'USD/CAD','BTC-USD':'Bitcoin'};
+const CARD_NAMES = {'^GSPC':'S&P 500','^IXIC':'Nasdaq Composite','^VIX':'VIX','^VXN':'VXN','VOO':'VOO','TEC.TO':'TEC.TO','NVDA':'NVDA','USDCAD=X':'USD/CAD','BTC-USD':'Bitcoin'};
 const LABELS = {up:'Large gain %',down:'Large loss %',extended:'Extended move %',high:'Near 52W high %',low:'Near 52W low %',
   earnings:'Earnings lead days',dividends:'Dividend lead days',index:'Index move %',breadth:'Breadth spread pp',coverage:'Minimum coverage %',vix:'VIX warning threshold'};
 const GROUP_ZH = {funds:'核心指數與 ETF',semiconductors:'半導體與 AI 硬件',infrastructure:'AI 基建與電力',quantum:'量子計算',
@@ -480,8 +480,9 @@ export function createTerminal(bridge) {
       const status=freshness(q,last,now), rawChange=quoteChange(last);
       const shown=reciprocal?1/last.price:last?.price;
       const change=reciprocal?(rawChange===null||rawChange<=-100?null:(1/(1+rawChange/100)-1)*100):rawChange;
+      const priceLabel=(last?.currency==='CAD' && q?.currency!=='FX'?'C$':'')+price(shown,q?.currency);
       return '<button class="card" data-symbol="'+esc(actual)+'"><span>'+esc(CARD_NAMES[symbol])+'</span><strong>'+
-        price(shown,q?.currency)+'</strong>'+formatMove(change)+
+        priceLabel+'</strong>'+formatMove(change)+
         '<small>'+esc(last?status+' · '+last.session.replaceAll('_',' '):status)+'</small><small>'+esc(time(last?.quoteTimestamp))+'</small>'+
         (reciprocal?'<small>Reciprocal of CAD/USD</small>':'')+
         (symbol==='^VIX'?'<span class="risk" title="VIX '+esc(r.label)+'"><meter min="0" max="45" low="15" high="25" optimum="10" value="'+(r.value ?? 0)+'" aria-label="VIX risk gauge"'+(r.value===null?' hidden':'')+'></meter><span class="'+(r.alert?'warn':'muted')+'">'+esc(r.label)+'</span></span>':'')+'</button>';
