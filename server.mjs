@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {AlpacaProvider} from './lib/alpaca-provider.mjs';
@@ -7,21 +8,40 @@ import {diagnosticsRow,mergeQuoteSnapshots,normalizeYahooQuote,chartFallbackCand
 import {YahooProvider} from './lib/yahoo-provider.mjs';
 import {createNightStream} from './night-stream.mjs';
 import {buildMarketSnapshot,snapshotFilename} from './lib/market-snapshot.mjs';
+import {terminalSymbols} from './lib/terminal-session.mjs';
+import {createAlertMailer,smtpSettings} from './lib/alert-mail.mjs';
+import {createPriceAlertMonitor,priceAlertDirectory} from './lib/price-alerts.mjs';
+import {SecCatalystFeed} from './lib/sec-catalyst-feed.mjs';
 
-const VERSION='2.0.1',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
+const VERSION='3.0.0',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
 const yahoo=new YahooProvider(),alpaca=new AlpacaProvider(),cache=new Map(),detailCache=new Map(),jobs=new Map(),chartAttempts=new Map();
+const secCatalysts=new SecCatalystFeed({userAgent:process.env.AUREUS_SEC_USER_AGENT});
 let refreshQueue=Promise.resolve(),chartPauseUntil=0;
 function queuedRefresh(symbols){const task=refreshQueue.then(()=>refreshQuotes(symbols));refreshQueue=task.catch(()=>{});return task;}
 const usProfile=marketProfile({symbol:'AAPL',quoteType:'EQUITY',market:'us_market',exchange:'NMS',currency:'USD'});
 const isCurrentNight=(time,now)=>classifySession(time,usProfile)==='OVERNIGHT'&&classifySession(now,usProfile)==='OVERNIGHT';
 const nightStream=createNightStream(isCurrentNight,{enabled:process.env.AUREUS_ENABLE_UNOFFICIAL_STREAM==='1'});
 const html=await readFile(fileURLToPath(new URL('./index.html',import.meta.url)));
+const dashboardScript=html.toString().replace(/\r\n?/g,'\n').match(/<script type="module">([\s\S]*?)<\/script>/)?.[1] || '';
+const scriptHash=createHash('sha256').update(dashboardScript).digest('base64');
+const assets=new Map(await Promise.all([
+ '/web/terminal.css','/web/apex.svg','/web/terminal.mjs','/web/terminal-settings.mjs','/web/market-memory.mjs',
+ '/lib/market-time.mjs','/lib/market-snapshot.mjs','/lib/market-intelligence.mjs','/lib/terminal-session.mjs','/lib/terminal-alerts.mjs','/lib/security-profiles.mjs',
+ '/lib/market-catalysts.mjs','/lib/catalyst-bulletin.mjs'
+].map(async path=>[path,await readFile(new URL('.'+path,import.meta.url))])));
 const number=n=>typeof n==='number'&&Number.isFinite(n);
 const iso=t=>{if(t==null)return null;const d=new Date(typeof t==='number'&&t<1e12?t*1000:t);return Number.isFinite(+d)?d.toISOString():null;};
 
 function symbolsFrom(url){return [...new Set((url.searchParams.get('symbols')||'').toUpperCase().split(',').filter(s=>/^[A-Z0-9^=.-]{1,20}$/.test(s)))].slice(0,MAX_SYMBOLS);}
 function once(key,fn){if(jobs.has(key))return jobs.get(key);const job=Promise.resolve().then(fn).finally(()=>jobs.delete(key));jobs.set(key,job);return job;}
 function currentStreamCandidates(symbol){const p=nightStream.point(symbol);return p?[p]:[];}
+function safeWarning(value){
+ return String(value).replace(/https?:\/\/[^\s"']+/gi,'[provider URL]')
+  .replace(/\b(crumb|cookies?|authorization|api[_-]?key|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').slice(0,1500);
+}
+function pauseChartOnLimit(error){
+ if(/429|too many requests/i.test(String(error.message)))chartPauseUntil=Math.max(chartPauseUntil,Date.now()+30*60000);
+}
 
 async function refreshQuotes(symbols){
  const now=Date.now(),missing=symbols.filter(s=>!cache.has(s)||now-cache.get(s).fetchedAt>CACHE_MS),warnings=[];
@@ -63,7 +83,8 @@ async function refreshQuotes(symbols){
  for(const [symbol,entry] of cache)if(now-entry.fetchedAt>7*86400000)cache.delete(symbol);
  if(cache.size>300)for(const [symbol] of [...cache].sort((a,b)=>a[1].fetchedAt-b[1].fetchedAt).slice(0,cache.size-300))cache.delete(symbol);
  const rows=Object.values(quotes),latest=rows.filter(q=>q.latest),current=rows.filter(q=>q.latest&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus));
- return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
+ const health=yahoo.status();
+ return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean).map(safeWarning))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},provider:{status:health.status,paused:Boolean(health.pauseUntil),chartPaused:Date.now()<chartPauseUntil,averageResponseTimeMs:health.averageResponseTimeMs},priceAlerts:priceAlerts.status(),stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
 }
 
 function chartSeries(result){
@@ -75,16 +96,52 @@ function chartSeries(result){
 
 async function getDetail(symbol){
  const old=detailCache.get(symbol),now=Date.now();let value=old?.value||{},chartAt=old?.chartAt||0,divAt=old?.divAt||0;
- if(now-chartAt>300000){try{const chart=await yahoo.chart(symbol,{period1:new Date(now-7*86400000),interval:'5m',includePrePost:false});value={...value,chart:chartSeries(chart),chartError:null};}catch{value={...value,chartError:'Chart unavailable'};}chartAt=now;}
- if(now-divAt>86400000){
+ if(!yahoo.available(now)||now<chartPauseUntil)return {...value,chartError:'Chart service is paused'};
+ if(now-chartAt>300000){try{const chart=await yahoo.chart(symbol,{period1:new Date(now-7*86400000),interval:'5m',includePrePost:false});value={...value,chart:chartSeries(chart),chartError:null};}catch(error){pauseChartOnLimit(error);value={...value,chartError:'Chart unavailable'};}chartAt=now;}
+ if(now-divAt>86400000&&Date.now()>=chartPauseUntil&&yahoo.available()){
   try{const q=cache.get(symbol)?.quote;if(q?.currency==='PTS'||symbol.endsWith('=X')||symbol.endsWith('-USD'))value={...value,divShare:null,divExDate:null};
    else{const d=await yahoo.chart(symbol,{period1:new Date(now-366*86400000),interval:'1d',includePrePost:false,events:'div'}),raw=d.events?.dividends||[],divs=(Array.isArray(raw)?raw:Object.values(raw)).map(x=>({amount:x.amount,time:iso(x.date)})).filter(x=>number(x.amount)&&x.amount>=0&&x.time&&Date.parse(x.time)<=now).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));value={...value,divShare:divs[0]?.amount??null,divExDate:divs[0]?.time??null,divError:null};}
-  }catch{value={...value,divError:'Distribution unavailable'};}divAt=now;
+  }catch(error){pauseChartOnLimit(error);value={...value,divError:'Distribution unavailable'};}divAt=now;
  }
- detailCache.set(symbol,{value,chartAt,divAt});return value;
+ detailCache.delete(symbol);
+ detailCache.set(symbol,{value,chartAt,divAt});
+ if(detailCache.size>240)detailCache.delete(detailCache.keys().next().value);
+ return value;
 }
 
-async function getDetails(symbols){const details={};for(let i=0;i<symbols.length;i+=2)await Promise.all(symbols.slice(i,i+2).map(async s=>{details[s]=await getDetail(s);}));return {details};}
+async function getDetails(symbols){const details={};for(let i=0;i<symbols.length;i+=2)await Promise.all(symbols.slice(i,i+2).map(async s=>{details[s]=await once('detail:'+s,()=>getDetail(s));}));return {details};}
+
+const chartRanges = {'5D':[7,'30m'],'1M':[31,'1d'],'3M':[93,'1d'],'6M':[186,'1d'],'1Y':[366,'1d']};
+const historyCache = new Map();
+let historyBusy = false;
+async function getHistory(symbol, range) {
+ const key = symbol+':'+range, now = Date.now(), cached = historyCache.get(key);
+ if(cached && now-cached.time < 300000) return cached.chart;
+ if(historyBusy || !yahoo.available(now) || now < chartPauseUntil) throw Error('Chart service busy or paused. Retry later.');
+ historyBusy = true;
+ try {
+  const [days,interval] = chartRanges[range];
+  const value = await yahoo.chart(symbol,{period1:new Date(now-days*86400000),interval,includePrePost:false});
+  const quote = cache.get(symbol)?.quote?.latest;
+  if(value.meta?.symbol && value.meta.symbol!==symbol || quote?.currency && value.meta?.currency && quote.currency!==value.meta.currency) throw Error('Chart identity mismatch.');
+  let rows = (value.quotes || []).map(q=>({time:iso(q.date),price:q.close}))
+   .filter(q=>q.time && Date.parse(q.time)<=now && number(q.price) && q.price>0).sort((a,b)=>a.time.localeCompare(b.time));
+  if(range==='5D') {
+   const zone=cache.get(symbol)?.quote?.profile?.zone || 'America/New_York';
+   const dates=[...new Set(rows.map(q=>dateKey(q.time,zone)))].slice(-5);
+   rows=rows.filter(q=>dates.includes(dateKey(q.time,zone)));
+  }
+  const chart = rows.length>=2 ? {points:rows.map(q=>q.price),start:rows[0].time,end:rows.at(-1).time,
+   trend:(rows.at(-1).price/rows[0].price-1)*100, currency:value.meta?.currency ?? null} : null;
+  historyCache.delete(key);
+  historyCache.set(key,{time:now,chart});
+  if(historyCache.size>120) historyCache.delete(historyCache.keys().next().value);
+  return chart;
+ } catch(error) {
+  pauseChartOnLimit(error);
+  throw error;
+ } finally { historyBusy = false; }
+}
 
 function diagnostics(symbols){
  const quotes=Object.fromEntries(symbols.map(s=>[s,cache.get(s)?.quote]).filter(([,q])=>q)),rows=Object.values(quotes),stream=nightStream.status(),yh=yahoo.status(),ah=alpaca.status();
@@ -99,15 +156,50 @@ function csv(value){
 
 function sendJson(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value,null,status>=400?0:2));}
 
+let mailer, unavailableState;
+try {
+ const smtp=smtpSettings(process.env);
+ if(smtp)mailer=await createAlertMailer(smtp);
+} catch {
+ unavailableState='MAIL_CONFIG_INVALID';
+}
+const priceAlerts=createPriceAlertMonitor({
+ directory:priceAlertDirectory(),
+ getQuotes:list=>once('/api/quotes:'+list.join(','),()=>queuedRefresh(list)),
+ send:mailer?.send,
+ unavailableState
+});
+
 const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.method!=='GET'||!req.headers.host||![`${host}:${port}`,`localhost:${port}`].includes(req.headers.host)){res.writeHead(403);return res.end('Forbidden');}
  const u=new URL(req.url,`http://${host}:${port}`);
- if(u.pathname==='/'||u.pathname==='/index.html'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html);}
+ if(u.pathname==='/'||u.pathname==='/index.html'){
+  res.setHeader('Content-Security-Policy',`default-src 'self'; script-src 'self' 'sha256-${scriptHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'`);
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html);
+ }
+ if(assets.has(u.pathname)){
+  const mime={css:'text/css; charset=utf-8',svg:'image/svg+xml',mjs:'text/javascript; charset=utf-8'};
+  res.setHeader('Content-Type',mime[u.pathname.split('.').at(-1)]);
+  return res.end(assets.get(u.pathname));
+ }
  if(u.pathname==='/api/health')return sendJson(res,200,{status:'ok',version:VERSION,providers:{yahoo:yahoo.status(),alpaca:alpaca.status()},cacheEntries:cache.size});
- const allowed=['/api/quotes','/api/details','/api/diagnostics','/api/diagnostics.csv','/api/export/market-prices.json'];if(!allowed.includes(u.pathname)){res.writeHead(404);return res.end('Not found');}
- const symbols=symbolsFrom(u);if(!symbols.length)return sendJson(res,400,{error:'No valid symbols'});
+ if(u.pathname==='/api/catalysts'){
+  const result=await secCatalysts.read(symbolsFrom(u));
+  return sendJson(res,200,result);
+ }
+ if(u.pathname==='/api/price-alerts/status')return sendJson(res,200,priceAlerts.status());
+ const allowed=['/api/quotes','/api/details','/api/history','/api/diagnostics','/api/diagnostics.csv','/api/export/market-prices.json'];if(!allowed.includes(u.pathname)){res.writeHead(404);return res.end('Not found');}
+ let symbols=symbolsFrom(u);if(!symbols.length)return sendJson(res,400,{error:'No valid symbols'});
+ if (u.searchParams.get('references')==='1' && ['/api/quotes','/api/export/market-prices.json'].includes(u.pathname)) symbols=terminalSymbols(symbols);
  try{
+  if (u.pathname==='/api/history') {
+   const range=u.searchParams.get('range'), symbol=symbols[0];
+   if (symbols.length!==1 || !Object.hasOwn(chartRanges,range)) return sendJson(res,400,{error:'One symbol and a supported chart range are required'});
+   const chart=await once('history:'+symbol+':'+range,()=>getHistory(symbol,range));
+   return sendJson(res,200,{symbol,range,chart});
+  }
   if(u.pathname==='/api/export/market-prices.json'){
    const requestStarted=Date.now();
    const result=await once('/api/quotes:'+symbols.join(','),()=>queuedRefresh(symbols));
@@ -119,7 +211,11 @@ const server=createServer(async(req,res)=>{
    const value=diagnostics(symbols);if(u.pathname.endsWith('.csv')){res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="aureus-diagnostics.csv"'});return res.end(csv(value));}return sendJson(res,200,value);
   }
   const key=`${u.pathname}:${symbols.join(',')}`,result=await once(key,()=>u.pathname==='/api/details'?getDetails(symbols.slice(0,12)):queuedRefresh(symbols));return sendJson(res,200,result);
- }catch(error){return sendJson(res,502,{error:'Quote service unavailable',detail:String(error.message).slice(0,180)});}
+ }catch(error){return sendJson(res,502,{error:'Quote service unavailable',detail:safeWarning(error.message).slice(0,180)});}
 });
 
-server.listen(port,host,()=>console.log(`AUREUS APEX v${VERSION}: http://${host}:${port}`));
+server.once('close',()=>priceAlerts.stop());
+server.listen(port,host,()=>{
+ console.log(`AUREUS APEX v${VERSION}: http://${host}:${port}`);
+ priceAlerts.start();
+});

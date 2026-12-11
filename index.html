@@ -1,37 +1,196 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10171f"><title>AUREUS APEX v2.0.1 | Market Data Integrity</title>
-<style>
-:root{color-scheme:dark;--bg:#0b1118;--panel:#131d28;--line:#273746;--text:#e8eef5;--muted:#93a7ba;--gold:#e4c487;--up:#39d6a0;--down:#ff7b83}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}main{max-width:2200px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}h1{font-size:clamp(23px,4vw,36px);margin:4px 0;color:var(--gold);letter-spacing:-.7px}h2{font-size:17px;margin:0 0 12px}.eyebrow{color:var(--gold);letter-spacing:2px;font-size:11px;font-weight:700}p{color:var(--muted);line-height:1.6;margin:5px 0}a{color:#a9d4ff;text-decoration:none}a:hover{text-decoration:underline}button,input,select{font:inherit;color:var(--text);background:#192633;border:1px solid #3a4d60;border-radius:8px;padding:10px}button{cursor:pointer}button:hover{border-color:var(--gold)}button:disabled{opacity:.5;cursor:wait}.primary{background:#dbc08a;color:#121820;border:0;font-weight:700}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:18px 0}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0}.card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:16px}.card strong{font-size:23px;display:block;margin:5px 0;font-variant-numeric:tabular-nums}.muted,small{color:var(--muted)}.up{color:var(--up)}.down{color:var(--down)}.gold{color:var(--gold)}.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;max-height:75vh}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{padding:8px 10px;border-bottom:1px solid var(--line)}th{position:sticky;top:0;background:#1a2937;color:var(--muted);font-size:12px;z-index:1}th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--panel);min-width:125px}th:first-child{z-index:2}td small{display:block;font-size:11px;margin-top:3px}td b{font-weight:650}tr:hover td{background:#1a2734}td:first-child a{font-weight:700}.warn{color:#f0c079}.status{padding:11px 14px;background:#152332;border-radius:9px;margin:12px 0;overflow-wrap:anywhere}details{margin-top:16px}summary{cursor:pointer;color:var(--gold)}.settings{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.settings input{flex:1;min-width:170px}footer{margin:18px 0;font-size:12px}.tag{border:1px solid var(--line);border-radius:5px;padding:3px 6px;font-size:11px}.clock{font-size:18px;font-variant-numeric:tabular-nums}@media(max-width:600px){main{padding:13px}th,td{padding:9px}.card,.panel{padding:12px}.toolbar input{width:100%}}
-th button{border:0;background:none;padding:3px 0;color:inherit;font-weight:650;white-space:nowrap}th[aria-sort="ascending"],th[aria-sort="descending"]{color:var(--gold)}.range{min-width:112px}.track{height:4px;border-radius:4px;background:#40556a;position:relative;margin:6px 4px}.track i{position:absolute;top:-4px;display:block;width:10px;height:10px;background:#a9d4ff;border-radius:50%;transform:translateX(-50%)}.range-label{display:flex;justify-content:space-between;gap:12px}.spark{width:88px;height:30px;display:block;margin:auto}.tiny{font-size:11px;padding:4px 6px}.count{color:var(--gold);font-size:12px}.sortnote{font-size:12px;color:var(--muted)}td{font-size:13px}th:first-child,td:first-child{min-width:110px}td small{font-size:10px}.quality{font-size:10px;letter-spacing:.3px}.quality.REALTIME,.quality.RECENT{color:var(--up)}.quality.DELAYED,.quality.UNVERIFIED{color:#e8bd7c}.quality.STALE,.quality.NO_QUOTE,.quality.PROVIDER_UNAVAILABLE{color:var(--down)}.diag-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:12px}.diag-grid div{background:#0f1822;border:1px solid var(--line);border-radius:8px;padding:10px}.diag-grid b{display:block;margin-top:4px}.diag-json{max-height:420px;overflow:auto;background:#091018;padding:12px;border-radius:8px;font:11px ui-monospace,monospace;white-space:pre-wrap}</style></head><body><main>
-<header><div><div class="eyebrow">PINETREE / AUREUS APEX • v2.0.1 · DATA INTEGRITY EDITION</div><h1>Unified Price Monitor</h1><p>Validated timestamps · Explicit references · Honest freshness</p></div><div><div id="clock" class="clock"></div><p id="session"></p></div></header>
-<div class="cards" id="cards"></div>
-<div class="toolbar"><button class="primary" id="refresh">Refresh quotes</button><button id="downloadAureus" style="border-color:var(--gold);color:var(--gold);font-weight:700" title="Refresh and export all watchlist quotes for AUREUS APEX v10.1">↓ Download AUREUS V10.1</button><select id="interval" aria-label="Auto refresh"><option value="60">Auto: 60s</option><option value="30">Auto: 30s</option><option value="120">Auto: 2 min</option><option value="0">Auto: off</option></select><input id="search" placeholder="Filter symbols…" aria-label="Filter symbols"><button id="order">Original order</button><button id="details">Load charts & dividends</button><button id="diagnose">Quote diagnostics</button><button id="openPaste">Import Yahoo quote</button><span id="count" class="count"></span><a href="https://finance.yahoo.com/watchlist/p_4/view/view_0" target="_blank" rel="noopener">Yahoo watchlist ↗</a></div>
-<div class="status" id="streamStatus" role="status">Overnight stream: waiting for data service</div><div class="status" id="status" role="status">No quotes loaded. Start the Windows local service at http://127.0.0.1:8787/.</div>
-<p class="sortnote" id="exportStatus" role="status">AUREUS V10.1 export includes the full watchlist, market reference symbols and quote-quality metadata, independent of table filtering.</p><p class="sortnote">Latest Price supports equity, index, FX and 24/7 crypto quotes. Missing regular prices are checked against timestamped Yahoo Chart data; a completed closing bar is labelled as a bar, not a trade. Fetch time is never used as quote time. Click any header to sort ↑ / ↓; missing values always remain last.</p><div class="table-wrap"><table><thead id="headers"></thead><tbody id="rows"></tbody></table></div>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#041710">
+<title>AUREUS APEX v3.0 | Sovereign Flagship Command Center</title>
+<link rel="stylesheet" href="./web/terminal.css">
+<link rel="icon" href="./web/apex.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#watchlist">Skip to watchlist</a>
+<aside class="rail">
+  <a class="rail-brand" href="#top" aria-label="AUREUS APEX home">
+    <svg viewBox="0 0 44 44" width="38" height="38" aria-hidden="true" fill="none"><path d="M22 2 40 11v21L22 42 4 32V11Z" stroke="currentColor"/><path d="m10 29 8-9 4 4 10-13M23 8l-6 9h4l-7 8h6v6m2-20 5 6h-4l5 5m-18 9h24" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </a>
+  <nav aria-label="Terminal">
+    <a href="#top" title="Command center" aria-label="Command center" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></a>
+    <a href="#watchlist" title="Watchlist" aria-label="Watchlist"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18M7 3v18"/></svg></a>
+    <a href="#movers" title="Movers" aria-label="Movers" data-nav-widget="movers"><svg viewBox="0 0 24 24"><path d="M3 18l6-6 4 4 8-10m-6 0h6v6"/></svg></a>
+    <a href="#catalysts" title="催化劑雷達" aria-label="催化劑雷達" data-nav-widget="catalysts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="m12 12 6-6"/></svg></a>
+    <a href="#events" title="Calendar" aria-label="Calendar" data-nav-widget="events"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h4"/></svg></a>
+    <a href="#alerts" title="Alerts" aria-label="Alerts" data-nav-widget="alerts"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg></a>
+  </nav>
+  <button id="railSettings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16m-11-14v4m6 2v4m-6 2v4"/></svg></button>
+</aside>
+<main id="top">
+  <header class="masthead">
+    <div class="brand"><span class="brand-mark">◆</span><span>PineTree <b>AUREUS APEX</b></span><span class="version">v3.0</span></div>
+    <div class="header-actions"><div class="clock-box"><span id="clock" class="clock">—</span><small id="session">Toronto / New York</small></div><button id="settingsOpen" title="Settings">Settings</button><button id="refresh" title="Refresh quotes"><span>Refresh</span></button><button class="primary" id="downloadAureus">Download AUREUS V10.1</button></div>
+  </header>
+  <div class="titlebar">
+    <div class="command-title"><span class="command-kicker">PINETREE · FOREST MARKET INTELLIGENCE</span><h1>Sovereign Command Center</h1><p>森夜帝金旗艦指揮中心 <span class="title-divider">/</span> See What Matters. Understand the Market. Stay Ahead.</p><div class="command-signals" aria-label="Terminal principles"><span>Unified price engine</span><span>Integrity gated</span><span>Local only</span></div></div>
+    <div class="view-actions"><label class="sr-only" for="dashboardMode">Dashboard mode</label><select id="dashboardMode"></select><label class="sr-only" for="comparisonSession">Intelligence comparison session</label><select id="comparisonSession"></select><button id="focusMode" aria-pressed="false">Focus</button></div>
+  </div>
+  <div class="sessionbar" id="marketClock"></div>
+  <div class="dashboard" id="dashboard">
+    <section id="overview" class="widget widget-full" data-widget="overview">
+      <header class="module-head"><h2>Market overview</h2><button type="button" data-collapse="overview" aria-label="Toggle market overview" aria-expanded="true">−</button></header>
+      <div class="module-body cards" id="cards"></div>
+    </section>
+    <section id="summary" class="widget widget-summary" data-widget="summary">
+      <header class="module-head"><h2>Smart market summary</h2><span id="tone" class="tag">Awaiting data</span><button type="button" data-collapse="summary" aria-label="Toggle smart summary" aria-expanded="true">−</button></header>
+      <div class="module-body" id="summaryBody"></div>
+    </section>
+    <section id="breadth" class="widget widget-breadth" data-widget="breadth">
+      <header class="module-head"><h2>Watchlist breadth</h2><button type="button" data-collapse="breadth" aria-label="Toggle watchlist breadth" aria-expanded="true">−</button></header>
+      <div class="module-body" id="breadthBody"></div>
+    </section>
+    <section id="priority" class="widget widget-priority" data-widget="priority">
+      <header class="module-head"><h2>Priority queue</h2><button type="button" data-collapse="priority" aria-label="Toggle priority queue" aria-expanded="true">−</button></header>
+      <div class="module-body">
+        <div class="module-controls"><select id="priorityFilter" aria-label="Priority queue filter"><option value="top">Top Priority</option><option value="up">Positive Movers</option><option value="down">Negative Movers</option><option value="events">Upcoming Events</option><option value="core">Core Watch</option><option value="data">Data Issues</option></select></div>
+        <div id="priorityBody"></div>
+      </div>
+    </section>
+    <section id="movers" class="widget widget-movers" data-widget="movers">
+      <header class="module-head"><h2>Market movers</h2><button type="button" data-collapse="movers" aria-label="Toggle market movers" aria-expanded="true">−</button></header>
+      <div class="module-body">
+        <div class="module-controls"><label for="moverCount" class="micro">Per side</label><select id="moverCount"><option>5</option><option>10</option><option>20</option></select></div>
+        <div id="moversBody"></div>
+      </div>
+    </section>
+    <section id="catalysts" class="widget widget-full" data-widget="catalysts">
+      <header class="module-head"><h2>催化劑雷達 <small>Catalyst Radar</small></h2><button type="button" data-collapse="catalysts" aria-label="展開或收起催化劑雷達" aria-expanded="true">−</button></header>
+      <div class="module-body">
+        <div class="catalyst-toolbar">
+          <p class="micro">監察自選清單。時段異動達 ±8% 列入焦點。波動候選會標示已觀察方向或條件式情境。</p>
+          <label class="micro" for="catalystDirection">波動候選</label>
+          <select id="catalystDirection"><option value="all">全部</option><option value="upside">上行留意</option><option value="downside">下行留意</option><option value="two-sided">雙向波動</option></select>
+        </div>
+        <div id="catalystBody" class="catalyst-grid"></div>
+        <p id="catalystFeedStatus" class="micro"></p>
+        <details class="catalyst-entry">
+          <summary>新增或管理本機消息</summary>
+          <form id="catalystForm" class="catalyst-form">
+            <label>代號<input name="symbol" required maxlength="20" list="catalystSymbols" placeholder="MOD" autocomplete="off"></label>
+            <datalist id="catalystSymbols"></datalist>
+            <label>日期（ET）<input name="date" type="date" required></label>
+            <label>時間分類<select name="phase"><option value="recent">近期已發生／已報導</option><option value="upcoming">即將發生</option></select></label>
+            <label>類型<select name="kind"><option value="acquisition">併購</option><option value="earnings">財報</option><option value="guidance">指引</option><option value="product">產品</option><option value="contract">合約</option><option value="regulatory">監管</option><option value="filing">申報</option><option value="other">其他</option></select></label>
+            <label>消息狀態<select name="status"><option value="reported">媒體報導</option><option value="confirmed">公司／監管已公告</option><option value="estimated">日期估計</option><option value="unverified">待核實</option></select></label>
+            <label>來源名稱<input name="sourceName" required maxlength="80" placeholder="公司投資人關係"></label>
+            <label class="catalyst-wide">來源連結<input name="sourceUrl" type="url" required maxlength="400" placeholder="https://…"></label>
+            <label class="catalyst-wide">標題<input name="title" required maxlength="140"></label>
+            <label class="catalyst-wide">摘要<textarea name="summary" rows="2" maxlength="360"></textarea></label>
+            <label class="catalyst-wide">未定日期的下一步（選填）<input name="followUp" maxlength="300" placeholder="例如，留意正式簽約公告或澄清"></label>
+            <label>觀察方向（選填）<select name="scenario"><option value="">由事件或行情決定</option><option value="upside">上行條件</option><option value="downside">下行條件</option></select></label>
+            <label class="catalyst-wide">需要先發生甚麼（選填）<input name="scenarioCondition" maxlength="220" placeholder="例如，確認大額訂單並調高指引"></label>
+            <label class="checkline catalyst-wide"><input type="checkbox" name="material" checked>列入重大事件篩選</label>
+            <div class="catalyst-wide"><button type="submit">儲存消息</button> <span id="catalystFormStatus" class="micro" role="status"></span></div>
+          </form>
+          <div id="catalystLocalList"></div>
+        </details>
+      </div>
+    </section>
+    <section id="heatmap" class="widget widget-heatmap" data-widget="heatmap">
+      <header class="module-head"><h2>板塊相對強弱 <small>Group strength</small></h2><button type="button" data-collapse="heatmap" aria-label="Toggle group strength" aria-expanded="true">−</button></header>
+      <div class="module-body"><div class="module-controls"><select id="heatGroup" aria-label="Heatmap group"></select><select id="heatMode" aria-label="Heatmap scope"><option value="all">All</option><option value="core">Core Watch</option><option value="size">Largest moves</option></select><select id="groupRank" aria-label="Rank groups by"><option value="relative">Rank: Relative strength</option><option value="average">Rank: Average return</option><option value="health">Rank: Data health</option></select></div><div id="heatmapBody"></div></div>
+    </section>
+    <section id="watchlist" class="widget widget-full">
+      <header class="module-head watch-heading"><div><h2>Smart watchlist</h2><small id="count" class="count"></small></div><button id="columnsOpen">Columns</button></header>
+      <div class="module-body watch-tools">
+        <div class="toolbar">
+          <input id="search" maxlength="100" placeholder="Search symbols…" aria-label="Search symbols">
+          <select id="quickFilter" aria-label="Quick filter"><option value="all">All symbols</option><option value="priority">Priority</option><option value="core">Core Watch</option><option value="gainers">Gainers</option><option value="losers">Losers</option><option value="overnight">Overnight</option><option value="earnings">Earnings</option><option value="dividends">Dividends</option><option value="high">Near 52W High</option><option value="low">Near 52W Low</option><option value="issues">Data Issues</option></select>
+          <select id="groupFilter" aria-label="Watchlist group"></select>
+          <button id="order">Original order</button><button id="details">Load charts &amp; dividends</button><button id="diagnose">Diagnostics</button>
+          <button id="openPaste">Import Yahoo quote</button>
+          <select id="interval" aria-label="Auto refresh"><option value="60">Auto: 60s</option><option value="30">Auto: 30s</option><option value="120">Auto: 2 min</option><option value="0">Auto: off</option></select>
+        </div>
+        <section class="saved-view-bar" aria-labelledby="savedViewTitle">
+          <strong id="savedViewTitle">自訂檢視 <small>Saved views</small></strong>
+          <select id="savedView" aria-label="Saved filter view"><option value="">選擇已存檢視</option></select>
+          <input id="viewName" maxlength="40" placeholder="檢視名稱" aria-label="Saved view name">
+          <button id="saveView" type="button" class="tiny">儲存目前檢視</button>
+          <button id="deleteView" type="button" class="tiny" disabled>刪除</button>
+          <span id="viewStatus" class="micro" role="status"></span>
+        </section>
+        <section class="sector-filter" aria-labelledby="sectorFilterTitle">
+          <div class="sector-filter-head"><h3 id="sectorFilterTitle">板塊與主題 <small>Sector &amp; theme filters</small></h3><div class="sector-filter-actions"><span id="sectorFilterSummary" class="micro"></span><button id="manageGroups" type="button" class="tiny">管理分類</button></div></div>
+          <div id="sectorChips" class="sector-chips" role="group" aria-label="篩選板塊；可選擇多個"></div>
+        </section>
+        <p class="sortnote">Price sorting uses nominal values in original currencies. Missing values appear last.</p>
+      </div>
+      <div class="table-wrap" tabindex="0" aria-label="Scrollable watchlist"><table><thead id="headers"></thead><tbody id="rows"></tbody></table></div>
+    </section>
+    <section id="events" class="widget widget-secondary" data-widget="events">
+      <header class="module-head"><h2>Event radar</h2><button type="button" data-collapse="events" aria-label="Toggle event radar" aria-expanded="true">−</button></header>
+      <div class="module-body"><div class="module-controls"><select id="eventType" aria-label="Event type"><option value="all">All events</option><option value="earnings">Earnings</option><option value="dividend">Dividends</option></select><select id="eventHorizon" aria-label="Event date range"><option value="0">Today</option><option value="3">Next 3 days</option><option value="7" selected>Next 7 days</option><option value="14">Next 14 days</option><option value="30">Next 30 days</option></select></div><div id="eventsBody"></div></div>
+    </section>
+    <section id="alerts" class="widget widget-secondary" data-widget="alerts">
+      <header class="module-head"><h2>Alert center</h2><span id="alertCount" class="tag"></span><button type="button" data-collapse="alerts" aria-label="Toggle alert center" aria-expanded="true">−</button></header>
+      <div class="module-body">
+        <details class="price-email">
+          <summary>Price email reminders <span id="priceEmailStatus" class="tag">Waiting for service</span></summary>
+          <ol>
+            <li>Set the sender, SMTP credential and recipient in the local <code>.env</code> using <code>.env.example</code>.</li>
+            <li>In PowerShell, run <code>npm.cmd run price-alerts -- test-mail</code> and check your inbox.</li>
+            <li>For NVDA above +5% versus the previous close, run <code>npm.cmd run price-alerts -- add NVDA 5</code>.</li>
+          </ol>
+          <p>Restart the local service after changing <code>.env</code>. Use <code>list</code> to view rules or <code>remove NVDA</code> to stop the example rule.</p>
+        </details>
+        <div class="module-controls"><select id="alertView" aria-label="Alert status"><option value="active">Active</option><option value="unread">Unread</option><option value="history">Alert history</option></select><select id="alertSeverity" aria-label="Alert severity"><option value="all">All levels</option><option value="high">High</option><option value="watch">Watch</option><option value="data">Data</option></select><input id="alertSymbol" maxlength="20" aria-label="Filter alerts by symbol" placeholder="Symbol"><button id="clearResolved" class="tiny">Clear resolved</button></div><div id="alertsBody"></div>
+      </div>
+    </section>
+    <section id="quality" class="widget widget-secondary" data-widget="quality">
+      <header class="module-head"><h2>數據健康度 <small>Data health</small></h2><span id="dataHealthTone" class="tag">Awaiting data</span><button type="button" data-collapse="quality" aria-label="Toggle data health" aria-expanded="true">−</button></header>
+      <div class="module-body" id="qualityBody"></div>
+    </section>
+  </div>
+  <section class="service-strip" aria-label="Service and export status">
+    <div id="status" role="status">Loading saved market data…</div><div id="streamStatus"></div>
+    <div id="exportStatus" role="status">V10.1 export includes the complete watchlist.</div>
+  </section>
 <details class="panel" id="diagnosticsPanel"><summary>Market Data Diagnostics Center</summary><p>Returned symbols and current-session observations are separate measurements. Exports contain only quote fields and diagnostics—never cookies, crumbs or API credentials.</p><div class="settings"><button id="reloadDiagnostics">Refresh diagnostics</button><a id="diagnosticsJson" target="_blank" rel="noopener">Export JSON</a><a id="diagnosticsCsv">Export CSV</a></div><div class="diag-grid" id="diagnosticsSummary"><div>Diagnostics not loaded.</div></div><pre class="diag-json" id="diagnosticsDetails" hidden></pre></details>
-<details class="panel" id="pastePanel"><summary>Yahoo page quote — manual fallback</summary><p>Open the stock's Yahoo page using its ticker link. Copy the visible overnight price, change and time, then paste below. Select the actual Eastern date of the trade. This does not automate scraping or claim that the copied quote is live.</p><div class="settings"><select id="pasteSymbol" aria-label="Symbol"></select><input type="date" id="pasteDate" aria-label="Eastern trade date"><a id="pasteYahoo" target="_blank" rel="noopener">Open Yahoo quote page ↗</a></div><div class="settings"><textarea id="pasteText" rows="5" style="flex:1;min-width:250px;background:var(--panel);color:inherit;border:1px solid #42556b;padding:10px;border-radius:8px" placeholder="151.13&#10;+0.64&#10;(+0.43%)&#10;Overnight: 2:05:50 AM EST"></textarea></div><div class="settings"><button id="pasteApply">Import timestamped overnight price</button><button id="pasteClear">Remove imported quotes</button><span id="pasteStatus" role="status"></span></div></details><details class="panel"><summary>Watchlist & data connection</summary><p>Watchlist is saved only in this browser. Add symbols separated by commas or spaces, or import Yahoo's downloaded CSV (Symbol column). The watchlist URL is not an API.</p><div class="settings"><input id="symbols" aria-label="Symbols"><button id="save">Save symbols</button><button id="reset">Reset defaults</button><input id="csv" type="file" accept=".csv,text/csv" aria-label="Import Yahoo CSV"></div><p>Local Edition uses your Windows quote service only. Start it with npm.cmd start, then open <a href="http://127.0.0.1:8787/">127.0.0.1:8787</a>. GitHub Pages is not the live dashboard.</p></details>
-<footer><p>All quote times are provider timestamps shown in Eastern time; fetch and display times are tracked separately. Latest and Regular change percentages are calculated by the server against an explicit reference price. Yahoo <code>fullday*</code> values remain diagnostic-only because they may use a different or internally inconsistent baseline. DELAYED, HISTORICAL, STALE and unsupported sessions are never presented as real-time. Optional Alpaca Basic overnight trades require local credentials and are documented as 15-minute delayed. Not an execution feed.</p><a href="https://github.com/WindTL/PineTree-AUREUS-APEX" target="_blank" rel="noopener">Source & setup ↗</a></footer>
-</main><script>
+<details class="panel" id="pastePanel"><summary>Yahoo page quote — manual fallback</summary><p>Open the stock's Yahoo page using its ticker link. Copy the visible overnight price, change and time, then paste below. Select the actual Eastern date of the trade. This does not automate scraping or claim that the copied quote is live.</p><div class="settings"><select id="pasteSymbol" aria-label="Symbol"></select><input type="date" id="pasteDate" aria-label="Eastern trade date"><a id="pasteYahoo" target="_blank" rel="noopener">Open Yahoo quote page</a></div><div class="settings"><textarea id="pasteText" rows="5" style="flex:1;min-width:250px;background:var(--panel);color:inherit;border:1px solid #42556b;padding:10px;border-radius:8px" placeholder="151.13&#10;+0.64&#10;(+0.43%)&#10;Overnight: 2:05:50 AM EST"></textarea></div><div class="settings"><button id="pasteApply">Import timestamped overnight price</button><button id="pasteClear">Remove imported quotes</button><span id="pasteStatus" role="status"></span></div></details><details class="panel"><summary>Watchlist & data connection</summary><p>Watchlist is saved only in this browser. Add symbols separated by commas or spaces, or import Yahoo's downloaded CSV (Symbol column). The watchlist URL is not an API.</p><div class="settings"><input id="symbols" aria-label="Symbols"><button id="save">Save symbols</button><button id="reset">Reset defaults</button><input id="csv" type="file" accept=".csv,text/csv" aria-label="Import Yahoo CSV"></div><p>Local Edition uses your Windows quote service only. Start it with npm.cmd start, then open <a href="http://127.0.0.1:8787/">127.0.0.1:8787</a>. GitHub Pages is not the live dashboard.</p></details>
+
+<footer class="bottom"><span>AUREUS APEX · Sovereign Flagship Command Center</span><a href="https://github.com/WindTL/PineTree-AUREUS-APEX" target="_blank" rel="noopener">Source &amp; setup</a><a href="https://finance.yahoo.com/watchlist/p_4/view/view_0" target="_blank" rel="noopener">Yahoo watchlist</a></footer>
+</main>
+<aside id="securityPopover" class="security-popover" role="tooltip" hidden></aside>
+<dialog id="drawer" class="drawer" aria-labelledby="drawerTitle">
+  <div class="dialog-head"><div><small>Quick detail</small><h2 id="drawerTitle">Symbol</h2></div><button id="closeDrawer" aria-label="Close details" autofocus>×</button></div>
+  <div id="drawerBody" class="dialog-body"></div>
+</dialog>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle">
+  <div class="dialog-head"><h2 id="settingsTitle">Terminal settings</h2><button id="closeSettings" aria-label="Close settings" autofocus>×</button></div>
+  <div class="dialog-body" id="settingsBody"></div>
+  <div class="dialog-foot"><span id="settingsStatus" role="status"></span><button id="doneSettings" class="primary">Done</button></div>
+</dialog>
+<script type="module">
+import {createTerminal, esc, EXTRA_COLUMNS, MAX_IMPORT_BYTES, saveDownload, terminalSymbols} from "./web/terminal.mjs";
+import {buildMarketSnapshot, snapshotFilename} from "./lib/market-snapshot.mjs";
+
 const $=id=>document.getElementById(id), DEFAULT='^VIX ^VXN VOO VFV.TO TEC.TO CADUSD=X IONQ QNT QBTS RGTI QQQ SPMO XMTM.TO XEQT.TO ZMMK.TO SGOV CEG MRVL DIS TSLA VRT NVDA MU PLTR RY.TO COHR LITE FORM COST AAOI AMD BTC-USD RKLB SPCX AAPL AMD.TO AMKR AMZN AMZN.TO ASML ASML.TO AVAV AVGO AVGO.TO BABA CBRS CEV COO COST.TO CP CP.TO CRS DHR ENTG ETN GLW GOOG.TO GOOGL TSM ISRG ISRG.TO LIN LLY LLY.TO LUNR MMSI MOD MSFT WST MSFT.TO MU.TO NEM NVDA.TO NVT PLAB PLTR.TO PWR ROP SMH SPGI SPY SPYG SPYI STRL SYM TAO22974-USD TDG TDY TSLA.TO VRT.TO'.split(' ');
 const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}, write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const clean=s=>[...new Set(s.toUpperCase().split(/[\s,;]+/).filter(x=>/^[A-Z0-9^=.-]{1,20}$/.test(x)))].slice(0,100);
-let symbols=read('apex-symbols-v11',null),data={},demo=false,loading=false,timer, generation=0;
-if(!Array.isArray(symbols)||!symbols.length){const old=read('apex-symbols',[]),legacy="^VIX ^VXN ^GSPC ^IXIC VOO VFV.TO TEC.TO CADUSD=X IONQ QNT QBTS RGTI QQQ SPMO XMTM.TO XEQT.TO ZMMK.TO SGOV NVDA TSM ASML VRT CEG GOOGL MSFT AMKR ETN LLY WST ISRG COO MMSI".split(" ");symbols=clean(DEFAULT.concat(Array.isArray(old)?old.filter(s=>!legacy.includes(s)):[]).join(' '));write('apex-symbols-v11',symbols);}
+let symbols=read('apex-symbols-v11',null),data={},pending=null,timer,generation=0,terminal;
+if(Array.isArray(symbols))symbols=clean(symbols.filter(s=>typeof s==='string').join(' '));
+if(!Array.isArray(symbols)||!symbols.length){const old=read('apex-symbols',[]),legacy="^VIX ^VXN ^GSPC ^IXIC VOO VFV.TO TEC.TO CADUSD=X IONQ QNT QBTS RGTI QQQ SPMO XMTM.TO XEQT.TO ZMMK.TO SGOV NVDA TSM ASML VRT CEG GOOGL MSFT AMKR ETN LLY WST ISRG COO MMSI".split(" ");symbols=clean(DEFAULT.concat(Array.isArray(old)?old.filter(s=>typeof s==='string'&&!legacy.includes(s)):[]).join(' '));write('apex-symbols-v11',symbols);}
 let details={},detailBusy=false,savedSort=read('apex-sort-v20',{key:'watch',direction:1}),sortKey=savedSort.key||'watch',direction=savedSort.direction===-1?-1:1;
-const CARD_SYMBOLS=['^VIX','^GSPC','^IXIC','NVDA','VOO'];
 $('symbols').value=symbols.join(', ');
-const fmtTime=t=>t&&Number.isFinite(Date.parse(t))?new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).format(new Date(t)):'No timestamp';
+const timeFormatter=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true});
+const fmtTime=t=>t&&Number.isFinite(Date.parse(t))?timeFormatter.format(new Date(t)):'No timestamp';
 const num=x=>typeof x==='number'&&Number.isFinite(x);
 const price=(x,c)=>num(x)?x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:c==='FX'?5:2}):'—';
 const pct=x=>num(x)?(x>0?'+':'')+x.toFixed(2)+'%':'—';
 const color=x=>x>0?'up':x<0?'down':'muted';
-const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function etParts(date){return Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value]))}
-function session(date){const p=etParts(date),m=+p.hour*60 + +p.minute,d=p.weekday;if(d==='Sat'||d==='Sun'&&m<1200||d==='Fri'&&m>=1200||d==='Mon'&&m<240&&false)return 'Weekend / closed';if(m<240||m>=1200)return 'Overnight window';if(m<570)return 'Pre-market window';if(m<960)return 'Regular window';return 'After-hours window'}
-function tick(){$('clock').textContent=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}).format(new Date())+' ET';$('session').textContent=session(new Date())+' · indicative';}tick();setInterval(tick,1000);
 const cols=[
  ['symbol','Symbol'],['latestPrice','Latest Price'],['latestPct','Latest Chg %'],['regular','Regular Price'],['dayPct','Regular Chg %'],['range','Day Range'],['chart','Day Chart'],['weekLow','52-Wk Low'],['weekHigh','52-Wk High'],['divShare','Div/Share'],['divPayment','Div Payment Date'],['earnings','Earnings Date'],['source','Latest Source']
 ];
+const sortKeys=new Set(['watch',...cols.map(([key])=>key),...EXTRA_COLUMNS.map(([key])=>key)]);
+if(!sortKeys.has(sortKey))sortKey='watch';
 const dt=t=>t&&Number.isFinite(Date.parse(t))?new Date(t).toISOString().slice(0,10):'—';
 const timeValue=t=>t&&Number.isFinite(Date.parse(t))?Date.parse(t):null;
 function qTime(x){return x?.quoteTimestamp||x?.time||null}
@@ -43,18 +202,85 @@ function val(s,k){const q=data[s]||{},d=details[s]||{},r=q.regular||{};switch(k)
 case 'symbol':return s;case 'latestPrice':return latest(q)?.price;case 'latestPct':return latestPct(q);case 'regular':return r.price;case 'dayPct':return num(r.changePercent)?r.changePercent:r.pct;
 case 'range':return num(q.dayLow)&&q.dayLow>0&&num(q.dayHigh)&&q.dayHigh>=q.dayLow?(q.dayHigh/q.dayLow-1)*100:null;
 case 'chart':return d.chart?.trend;case 'weekLow':return q.weekLow;case 'weekHigh':return q.weekHigh;
-case 'divShare':return d.divShare;case 'divPayment':return timeValue(q.divPayment);case 'earnings':return timeValue(q.earnings);case 'source':return latest(q)?.source||null;default:return null;}}
+case 'divShare':return d.divShare;case 'divPayment':return timeValue(q.divPayment);case 'earnings':return timeValue(q.earnings);case 'source':return latest(q)?.source||null;
+case 'attention':return terminal.item(s)?.score.score;case 'group':return terminal.item(s)?.tags[0]?.name;case 'relative':return terminal.item(s)?.relative?.value;
+case 'highDistance':return terminal.item(s)?.distance?.high;case 'lowDistance':return terminal.item(s)?.distance?.low;
+case 'quality':return terminal.item(s)?.status;case 'tags':return terminal.item(s)?.core?'Core Watch':null;
+case 'session':return latest(q)?.session;default:return null;}}
 function compare(a,b,k,dir){const av=val(a,k),bv=val(b,k),missing=x=>x==null||typeof x==='number'&&!Number.isFinite(x);if(missing(av)||missing(bv))return missing(av)===missing(bv)?0:missing(av)?1:-1;return dir*(typeof av==='string'?av.localeCompare(bv):av-bv)}
-function shown(){return symbols.filter(s=>s.includes($('search').value.toUpperCase().trim()))}
-function qPrice(p,c){return p&&num(p.price)?'<b>'+price(p.price,c)+'</b><small>'+esc(fmtTime(qTime(p)))+(p.timestampMeaning==='BAR_START'?' · 5m bar':'')+(Date.now()-Date.parse(qTime(p))>30*60000?' · older':'')+'</small><small class="quality '+esc(p.freshnessStatus||'UNVERIFIED')+'">'+esc(p.session||'')+' · '+esc(p.freshnessStatus||'UNVERIFIED')+'</small>':'—'}
+function shown(){return symbols.filter(s=>terminal.filter(s))}
+function qPrice(p,q,status){return validQuote(p)?'<b>'+price(p.price,q.currency)+'</b><small>'+esc(fmtTime(qTime(p)))+(p.timestampMeaning==='BAR_START'?' · 5m bar':'')+'</small><small>'+esc(p.session||'')+' · '+esc(status)+'</small>':'—'}
 function pCell(v){return '<span class="'+color(v)+'">'+pct(v)+'</span>'}
 function rangeCell(q,c){if(!num(q.dayLow)||!num(q.dayHigh)||q.dayLow<=0||q.dayHigh<q.dayLow)return '—';const p=q.regular?.price,has=num(p),pos=q.dayHigh===q.dayLow?50:Math.max(0,Math.min(100,(p-q.dayLow)/(q.dayHigh-q.dayLow)*100));return '<div class="range"><div class="track">'+(has?'<i style="left:'+pos+'%"></i>':'')+'</div><div class="range-label"><small>'+price(q.dayLow,c)+'</small><small>'+price(q.dayHigh,c)+'</small></div></div>'}
 function spark(s,d){const c=d.chart,p=c?.points;if(!Array.isArray(p)||p.length<2||!p.every(num))return '<button class="tiny" data-detail="'+esc(s)+'" title="'+esc(d.chartError||'Fetch latest day chart and distribution')+'">'+(d.chartError?'Retry':'Load')+'</button>';let lo=Math.min(...p),hi=Math.max(...p);const points=p.map((v,i)=>(2+i/(p.length-1)*84).toFixed(1)+','+(hi===lo?15:28-(v-lo)/(hi-lo)*26).toFixed(1)).join(' ');return '<svg class="spark '+color(c.trend)+'" viewBox="0 0 88 30" role="img" aria-label="'+esc(pct(c.trend))+'"><polyline points="'+points+'" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><small>'+esc(fmtTime(c.end))+'</small>'}
 function nightPending(q,p){return q.currentSession==='OVERNIGHT'&&q.currentSessionStatus==='NO_QUOTE'&&q.usOvernightEligible&&p?.session!=='OVERNIGHT'}
-function render(){const chosen=$('pasteSymbol').value;$('pasteSymbol').innerHTML=symbols.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('');if(symbols.includes(chosen))$('pasteSymbol').value=chosen;syncPasteLink();let list=shown();if(sortKey!=='watch')list.sort((a,b)=>compare(a,b,sortKey,direction));$('count').textContent=list.length+' / '+symbols.length+' symbols';$('headers').innerHTML='<tr>'+cols.map(([k,l])=>'<th scope="col" aria-sort="'+(sortKey===k?(direction===1?'ascending':'descending'):'none')+'"><button data-sort="'+k+'">'+l+(sortKey===k?(direction===1?' ↑':' ↓'):' ↕')+'</button></th>').join('')+'</tr>';
-$('rows').innerHTML=list.map(s=>{const q=data[s]||{},d=details[s]||{},r=q.regular||{},c=q.currency||'',last=latest(q),earn=dt(q.earnings),earnEnd=dt(q.earningsEnd),cells=[
-'<a target="_blank" rel="noopener" href="https://finance.yahoo.com/quote/'+encodeURIComponent(s)+'/">'+esc(s)+'</a><small>'+esc(c)+'</small>',qPrice(last,c)+(nightPending(q,last)?'<small style="color:#e8bd7c">No current overnight quote</small>':''),pCell(latestPct(q)),qPrice(r,c),pCell(num(r.changePercent)?r.changePercent:r.pct),rangeCell(q,c),spark(s,d),price(q.weekLow,c),price(q.weekHigh,c),num(d.divShare)?price(d.divShare,c)+'<small>Ex: '+dt(d.divExDate)+'</small>':'—',dt(q.divPayment),earn+(earnEnd!=='—'&&earnEnd!==earn?'<small>to '+earnEnd+'</small>':'')+(q.earningsEstimated?'<small>Estimated</small>':''),'<span class="tag">'+esc(last?(q.currentSessionStatus||q.state||'UNVERIFIED'):'NO_QUOTE')+'</span><small>'+esc(last?.source||'')+'</small>'];return '<tr>'+cells.map(x=>'<td>'+x+'</td>').join('')+'</tr>'}).join('');
-$('cards').innerHTML=CARD_SYMBOLS.map(s=>{const q=data[s]||{},r=latest(q)||{},v=s==='^VIX'&&num(r.price)?'<small class="'+(r.price>25?'warn':'muted')+'">'+(r.price>25?'VIX > 25 · warning':'VIX ≤ 25 · below alert')+'</small>':'';return '<div class="card"><small>'+esc(s)+'</small><strong>'+price(r.price,q.currency)+'</strong><span class="'+color(latestPct(q))+'">'+pct(latestPct(q))+'</span> '+v+'<small style="display:block">'+esc(fmtTime(qTime(r)))+' · '+esc(r.freshnessStatus||'UNVERIFIED')+'</small></div>'}).join('')}
+let previousPrices={}, headersSignature='', pasteSignature='';
+function activeColumns(){
+ const settings=terminal.settings(), map=new Map([...cols,...EXTRA_COLUMNS]);
+ return [...new Set(['symbol',...settings.pinned,...settings.columns])].map(k=>[k,map.get(k)]);
+}
+function applyPinned(){
+ let offset=0;
+ for(const cell of $('headers').querySelectorAll('th[data-pin]')){
+  const width=cell.getBoundingClientRect().width;
+  cell.style.left=offset+'px';
+  for(const rowCell of $('rows').querySelectorAll('td[data-pin="'+cell.dataset.pin+'"]'))rowCell.style.left=offset+'px';
+  offset+=width;
+ }
+}
+function render(){
+ const table=$('rows').closest('.table-wrap'), scrollTop=table.scrollTop, scrollLeft=table.scrollLeft;
+ const nextPaste=symbols.join(',');
+ if(pasteSignature!==nextPaste){
+  const chosen=$('pasteSymbol').value;
+  $('pasteSymbol').innerHTML=symbols.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('');
+  if(symbols.includes(chosen))$('pasteSymbol').value=chosen;
+  syncPasteLink();pasteSignature=nextPaste;
+ }
+ const list=shown(), columns=activeColumns(), pins=new Set(['symbol',...terminal.settings().pinned]);
+ if(sortKey!=='watch')list.sort((a,b)=>compare(a,b,sortKey,direction));
+ $('count').textContent=list.length+' / '+symbols.length+' symbols';
+ const schema=JSON.stringify([columns,sortKey,direction,[...pins]]);
+ if(headersSignature!==schema){
+  $('headers').innerHTML='<tr>'+columns.map(([k,l])=>'<th scope="col"'+(pins.has(k)?' class="pinned" data-pin="'+k+'"':'')+' aria-sort="'+(sortKey===k?(direction===1?'ascending':'descending'):'none')+'"><button data-sort="'+k+'">'+esc(l)+(sortKey===k?(direction===1?' ↑':' ↓'):' ↕')+'</button></th>').join('')+'</tr>';
+  headersSignature=schema;
+ }
+ const focus=document.activeElement?.closest('#rows [data-symbol],#rows [data-detail]');
+ const focusAttribute=focus?.hasAttribute('data-symbol')?'data-symbol':'data-detail';
+ const focusSymbol=focus?.getAttribute(focusAttribute);
+ const updated={};
+ terminal.hideSecurityPopover();
+ $('rows').innerHTML=list.map(s=>{
+  const q=data[s]||{}, d=details[s]||{}, r=q.regular||{}, c=q.currency||'', last=latest(q), item=terminal.item(s);
+  const earn=dt(q.earnings), earnEnd=dt(q.earningsEnd), change=latestPct(q);
+  const mark=(item?.core?' ★':'')+(item?.events.length?' ◇':'')+(item?.dataScore?' ⚠':'');
+  const valueByColumn={
+   symbol:'<button class="symbol-button" type="button" data-symbol="'+esc(s)+'" aria-label="'+esc(s+' · 開啟標的與行情詳情')+'">'+esc(s+mark)+'</button><small>'+esc(c)+'</small>',
+   latestPrice:qPrice(last,q,item?.status)+(nightPending(q,last)?'<small class="warn">No current overnight quote</small>':''),
+   latestPct:pCell(change), regular:qPrice(r,q,item?.regularStatus), dayPct:pCell(num(r.changePercent)?r.changePercent:r.pct),
+   range:rangeCell(q,c), chart:terminal.settings().power?(d.chart?'Chart in detail':'<button class="tiny" data-detail="'+esc(s)+'">Load</button>'):spark(s,d),
+   weekLow:price(q.weekLow,c), weekHigh:price(q.weekHigh,c),
+   divShare:num(d.divShare)?price(d.divShare,c)+'<small>Ex: '+dt(d.divExDate)+'</small>':'—', divPayment:dt(q.divPayment),
+   earnings:earn+(earnEnd!=='—'&&earnEnd!==earn?'<small>to '+earnEnd+'</small>':'')+(q.earningsEstimated?'<small>Estimated</small>':''),
+   source:'<span class="tag">'+esc(last?(q.currentSessionStatus||q.state||'UNVERIFIED'):'NO_QUOTE')+'</span><small>'+esc(last?.source||'')+'</small>',
+   attention:item?item.score.score+'/100':'—', group:esc(item?.tags[0]?.name || '—'),
+   relative:num(item?.relative?.value)?item.relative.value.toFixed(2)+' pp':'—', highDistance:pct(item?.distance?.high),
+   lowDistance:pct(item?.distance?.low), quality:esc(item?.status || '—'), tags:item?.core?'★ Core Watch':'—', session:esc(last?.session||'—')
+  };
+  updated[s]=last?.price;
+  const changed=num(previousPrices[s])&&num(last?.price)&&previousPrices[s]!==last.price;
+  const rowClass=item?.move>=5?'row-up':item?.move<=-5?'row-down':'';
+  return '<tr class="'+rowClass+'">'+columns.map(([key])=>'<td'+(pins.has(key)?' data-pin="'+key+'" class="pinned"':key==='latestPrice'&&changed?' class="changed"':'')+'>'+valueByColumn[key]+'</td>').join('')+'</tr>';
+ }).join('');
+ previousPrices={...previousPrices,...updated};
+ applyPinned();
+ table.scrollTop=scrollTop;
+ table.scrollLeft=scrollLeft;
+ if(focusSymbol){
+  const restored=[...$('rows').querySelectorAll('['+focusAttribute+']')].find(el=>el.getAttribute(focusAttribute)===focusSymbol);
+  restored?.focus({preventScroll:true});
+ }
+}
 function syncPasteLink(){$('pasteYahoo').href='https://finance.yahoo.com/quote/'+encodeURIComponent($('pasteSymbol').value)+'/';}
 function parsePageQuote(text,tradeDate,now=Date.now()){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(tradeDate))throw Error('Select the actual Eastern trade date.');
@@ -72,47 +298,153 @@ function parsePageQuote(text,tradeDate,now=Date.now()){
  if(!((hour>=20&&['Sun','Mon','Tue','Wed','Thu'].includes(parts.weekday))||(hour<4&&['Mon','Tue','Wed','Thu','Fri'].includes(parts.weekday))))throw Error('The specified time is not in a normal US overnight window.');
  return {price,time:time.toISOString(),pct:change,source:'Yahoo page · manually imported'};
 }
-function saveBrowserQuotes(){write('apex-last-quotes-v20',Object.fromEntries(Object.entries(data).filter(([s])=>symbols.includes(s)||CARD_SYMBOLS.includes(s))))}
+function saveBrowserQuotes(){write('apex-last-quotes-v20',Object.fromEntries(Object.entries(data).filter(([s])=>terminalSymbols(symbols).includes(s))))}
 $('openPaste').onclick=()=>{$('pastePanel').open=true;$('pastePanel').scrollIntoView({block:'nearest'})};
 $('pasteSymbol').onchange=syncPasteLink;
 $('pasteDate').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-$('pasteApply').onclick=()=>{try{const s=$('pasteSymbol').value;if(!symbols.includes(s))throw Error('Select a watchlist symbol.');const p=parsePageQuote($('pasteText').value,$('pasteDate').value);const q=data[s]||{};if(q.manualOvernight&&Date.parse(q.manualOvernight.time)>Date.parse(p.time))throw Error('A newer imported observation already exists.');data[s]={...q,manualOvernight:p};saveBrowserQuotes();render();$('pasteStatus').textContent='Saved '+s+' observation at '+fmtTime(p.time)+' ET for reference only; it cannot override the validated server price.'}catch(e){$('pasteStatus').textContent=e.message}};
+$('pasteApply').onclick=()=>{try{const s=$('pasteSymbol').value;if(!symbols.includes(s))throw Error('Select a watchlist symbol.');if($('pasteText').value.length>8000)throw Error('Quote text must be 8,000 characters or less.');const p=parsePageQuote($('pasteText').value,$('pasteDate').value);const q=data[s]||{};if(q.manualOvernight&&Date.parse(q.manualOvernight.time)>Date.parse(p.time))throw Error('A newer imported observation already exists.');data[s]={...q,manualOvernight:p};saveBrowserQuotes();render();$('pasteStatus').textContent='Saved '+s+' observation at '+fmtTime(p.time)+' ET for reference only; it cannot override the validated server price.'}catch(e){$('pasteStatus').textContent=e.message}};
 $('pasteClear').onclick=()=>{for(const q of Object.values(data))delete q.manualOvernight;saveBrowserQuotes();render();$('pasteStatus').textContent='Imported observations removed.'};
 function apiBase(){return ['127.0.0.1','localhost'].includes(location.hostname)?'/api/quotes':''}
 async function loadDetails(list){if(detailBusy)return;const base=apiBase();if(!base){$('status').textContent='Charts require a connected quote service.';return}detailBusy=true;$('details').disabled=true;let done=0,fail=0;const g=generation;
 try{for(let i=0;i<list.length&&g===generation;i+=4){const batch=list.slice(i,i+4),u=new URL(base,location.href);u.pathname=u.pathname.replace(/\/quotes\/?$/,'/details');if(!u.pathname.endsWith('/details'))throw Error('Service must support /api/details');u.searchParams.set('symbols',batch.join(','));try{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(90000)});if(!r.ok)throw Error('HTTP '+r.status);const b=await r.json();if(!b.details)throw Error('Invalid detail response');if(g!==generation)break;Object.assign(details,b.details);done+=batch.filter(s=>b.details[s]?.chart).length;fail+=batch.filter(s=>!b.details[s]?.chart).length;}catch(e){fail+=batch.length;for(const s of batch)details[s]={...details[s],chartError:e.message};} $('details').textContent='Charts '+Math.min(i+4,list.length)+'/'+list.length;render();}if(g===generation)$('status').textContent='Chart request complete: '+done+' chart(s), '+fail+' unavailable. Distributions shown only when provider supplies an event.';}finally{detailBusy=false;$('details').disabled=false;$('details').textContent='Load charts & dividends'}}
 $('headers').addEventListener('click',e=>{const b=e.target.closest('[data-sort]');if(!b)return;const k=b.dataset.sort;if(sortKey===k)direction=-direction;else{sortKey=k;direction=['symbol','source','divPayment','earnings'].includes(k)?1:-1;}write('apex-sort-v20',{key:sortKey,direction});render()});
-$('rows').addEventListener('click',e=>{const b=e.target.closest('[data-detail]');if(b)loadDetails([b.dataset.detail])});
+$('rows').addEventListener('click',e=>{
+ const detail=e.target.closest('[data-detail]');
+ if(detail)return loadDetails([detail.dataset.detail]);
+ if(!e.target.closest('button,a')&&!getSelection()?.toString()){
+  const symbol=e.target.closest('tr')?.querySelector('[data-symbol]')?.dataset.symbol;
+  if(symbol)terminal.openDrawer(symbol);
+ }
+});
 $('order').onclick=()=>{sortKey='watch';direction=1;write('apex-sort-v20',{key:sortKey,direction});render()};$('details').onclick=()=>loadDetails(shown());
-async function loadDiagnostics(){const list=shown().length?shown():symbols;if(!apiBase()){$('status').textContent='Diagnostics require the local service.';return}const u=new URL('/api/diagnostics',location.href);u.searchParams.set('symbols',list.join(','));$('diagnosticsPanel').open=true;$('diagnosticsSummary').innerHTML='<div>Loading…</div>';try{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json(),s=d.summary;$('diagnosticsJson').href=u;$('diagnosticsCsv').href=u.toString().replace('/api/diagnostics','/api/diagnostics.csv');$('diagnosticsSummary').innerHTML=Object.entries(s).map(([k,v])=>'<div><small>'+esc(k.replace(/([A-Z])/g,' $1'))+'</small><b>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</b></div>').join('');$('diagnosticsDetails').hidden=false;$('diagnosticsDetails').textContent=JSON.stringify(d.symbols,null,2);}catch(e){$('diagnosticsSummary').innerHTML='<div>Diagnostics unavailable: '+esc(e.message)+'</div>'}}
+async function loadDiagnostics(requested){const list=Array.isArray(requested)?requested:shown().length?shown():symbols;if(!apiBase()){$('status').textContent='Diagnostics require the local service.';return}const u=new URL('/api/diagnostics',location.href);u.searchParams.set('symbols',list.join(','));$('diagnosticsPanel').open=true;$('diagnosticsSummary').innerHTML='<div>Loading…</div>';try{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json(),s=d.summary;$('diagnosticsJson').href=u;$('diagnosticsCsv').href=u.toString().replace('/api/diagnostics','/api/diagnostics.csv');$('diagnosticsSummary').innerHTML=Object.entries(s).map(([k,v])=>'<div><small>'+esc(k.replace(/([A-Z])/g,' $1'))+'</small><b>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</b></div>').join('');$('diagnosticsDetails').hidden=false;$('diagnosticsDetails').textContent=JSON.stringify(d.symbols,null,2);}catch(e){$('diagnosticsSummary').innerHTML='<div>Diagnostics unavailable: '+esc(e.message)+'</div>'}}
 $('diagnose').onclick=loadDiagnostics;$('reloadDiagnostics').onclick=loadDiagnostics;
-async function refresh(){if(loading)return;loading=true;let g=generation;$('refresh').disabled=true;try{let base=apiBase();if(!base)throw Error('Local Edition: open http://127.0.0.1:8787/ after starting npm.cmd start.');let u=new URL(base,location.href);u.searchParams.set('symbols',[...new Set([...symbols,...CARD_SYMBOLS])].slice(0,100).join(','));const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(90000)});if(!r.ok)throw Error('Quote service HTTP '+r.status);let body=await r.json();if(!body.quotes||typeof body.quotes!=='object')throw Error('Invalid quote response');if(g!==generation)return;data=mergeQuotes(data,body.quotes);if(body.stream){const n=body.overnight||{};$('streamStatus').textContent=n.active?'Overnight coverage: '+n.observed+'/'+n.eligible+' eligible US symbols · experimental stream '+body.stream.state+' · '+body.stream.accepted+' accepted / '+body.stream.frames+' messages':'Overnight provider idle outside the scheduled session · experimental Yahoo stream '+body.stream.state;}else $('streamStatus').textContent='No streaming diagnostics — restart the updated local server';write('apex-last-quotes-v20',Object.fromEntries(Object.entries(data).filter(([s])=>symbols.includes(s)||CARD_SYMBOLS.includes(s))));demo=false;const c=body.coverage||{};$('status').textContent='Fetch '+fmtTime(body.fetchedAt)+' ET · quotes '+(c.returned??'?')+'/'+(c.requested??symbols.length)+' · current session '+(c.currentSession??'?')+' · display '+fmtTime(body.displayTimestamp)+(body.warning?' · '+body.warning:'');render()}catch(e){if(g===generation)$('status').textContent='Not refreshed: '+e.message+(Object.keys(data).length?' · retaining '+(demo?'screenshot example':'previous quotes'):'')}finally{loading=false;$('refresh').disabled=false;if(g!==generation)refresh()}}
+function quoteUrl(base, list, references=false){
+ const url=new URL(base,location.href);
+ url.searchParams.set('symbols',list.join(','));
+ if(references)url.searchParams.set('references','1');
+ return url;
+}
+async function fetchJson(url, timeout=90000){
+ const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(timeout)});
+ if(!response.ok){
+  const body=await response.json().catch(()=>null);
+  throw Error(body?.detail || body?.error || 'HTTP '+response.status);
+ }
+ return response.json();
+}
+function refresh(){
+ if(pending)return pending;
+ const g=generation,list=symbols.slice(),start=Date.now();
+ $('refresh').disabled=true;
+ pending=(async()=>{
+  const base=apiBase();
+  if(!base)throw Error('Open http://127.0.0.1:8787/ after starting npm.cmd start.');
+  const body=await fetchJson(quoteUrl(base,list,true));
+  if(!body.quotes||typeof body.quotes!=='object'||Array.isArray(body.quotes)||!Number.isFinite(Date.parse(body.fetchedAt)))throw Error('Invalid quote response');
+  if(g!==generation)return null;
+  data=mergeQuotes(data,body.quotes);
+  if(body.stream){
+   const n=body.overnight||{};
+   $('streamStatus').textContent=n.active?'Overnight provider · '+n.observed+'/'+n.eligible+' eligible US symbols · stream '+body.stream.state:
+    'Overnight provider idle · stream '+body.stream.state;
+  }
+  saveBrowserQuotes();
+  const c=body.coverage||{};
+  $('status').textContent='Fetch '+fmtTime(body.fetchedAt)+' ET · '+(c.returned??'?')+' valid latest / '+(c.requested??list.length)+' requested · '+(c.currentSession??'?')+' current'+(body.warning?' · '+body.warning:'');
+  const shared={...body,responseMs:Date.now()-start};
+  terminal.updateMarket(data,list,shared,{record:true});
+  const r=terminal.readiness();
+  if(!$('downloadAureus').disabled && r)$('exportStatus').textContent='V10.1 export · '+r.status+' · '+r.latest+'/'+r.requested+' latest · FX '+(r.usableFx?'available':'unverified');
+  return {body:shared,list,g};
+ })().catch(e=>{
+  if(g===generation)$('status').textContent='Refresh unavailable: '+e.message+(Object.keys(data).length?' · retaining previous quotes':'');
+  return null;
+ }).finally(()=>{
+  pending=null;
+  $('refresh').disabled=false;
+  if(g!==generation)refresh();
+ });
+ return pending;
+}
 async function downloadAureus(){
  const button=$('downloadAureus'),status=$('exportStatus');
  if(!apiBase()){status.textContent='Export requires the Windows local service.';return}
  if(button.disabled)return;
- button.disabled=true;button.textContent='Preparing market snapshot…';
+ button.disabled=true;button.textContent='Preparing snapshot…';
+ const requestStarted=Date.now(), targets=symbols.slice(), g=generation;
  try{
-  // Export all watchlist symbols in their original order; include reference indices/FX within the server cap.
-  const all=[...new Set([...symbols,...CARD_SYMBOLS,'USDCAD=X'])],requested=all.slice(0,100),omitted=all.slice(100);
-  const u=new URL('/api/export/market-prices.json',location.href);u.searchParams.set('symbols',requested.join(','));
-  const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(90000)});
-  if(!r.ok)throw Error('HTTP '+r.status);
-  const snapshot=await r.json();
-  if(snapshot.schema!=='aureus_apex_market_snapshot'||!Array.isArray(snapshot.quotes)||snapshot.quotes.length!==requested.length||!snapshot.coverage)throw Error('Unexpected export response');
-  if(omitted.length)snapshot.omitted_supplemental_symbols=omitted;
-  const header=r.headers.get('Content-Disposition')||'',match=header.match(/filename="([A-Za-z0-9_.-]+)"/),name=match?.[1]||'AUREUS_APEX_Market_Prices.json';
-  const blob=new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-  const c=snapshot.coverage;
-  status.textContent='Download requested: '+name+' · '+c.with_latest+'/'+c.requested+' with prices · '+c.current_session_recent+' current-session recent/delayed · '+c.historical_or_stale+' historical/stale'+(c.without_latest?' · '+c.without_latest+' missing':'')+(omitted.length?' · supplementary symbols omitted at 100-symbol cap: '+omitted.join(', '):'')+(snapshot.provider_warning?' · Provider warning included':'');
+  const result=await refresh();
+  if(!result || result.g!==g || g!==generation)throw Error('The watchlist changed or refresh failed. Refresh and try again.');
+  const now=Date.now(), requested=terminalSymbols(targets);
+  const snapshot=buildMarketSnapshot(requested,result.body,{requestStarted,now});
+  const exported=terminal.extendExport(snapshot);
+  const name=snapshotFilename(now);
+  saveDownload(exported.snapshot,name);
+  status.textContent=exported.message+' · '+name+(await terminal.rememberExport(exported.readiness));
  }catch(e){status.textContent='Export failed: '+e.message+' — no file generated.'}
- finally{button.disabled=false;button.textContent='↓ Download AUREUS V10.1'}
+ finally{button.disabled=false;button.textContent='Download AUREUS V10.1'}
 }
 $('downloadAureus').onclick=downloadAureus;
-function schedule(){clearInterval(timer);const s=+$('interval').value;write('apex-refresh-v20',s);if(s)timer=setInterval(()=>{if(!document.hidden&&!demo)refresh()},s*1000)}
-function setSymbols(s){if(!s.length){$('status').textContent='No valid symbols';return}generation++;symbols=s;write('apex-symbols-v11',s);$('symbols').value=s.join(', ');render();refresh()}
-$('refresh').onclick=refresh;$('interval').onchange=schedule;$('search').oninput=render;$('save').onclick=()=>setSymbols(clean($('symbols').value));$('reset').onclick=()=>setSymbols(DEFAULT.slice());
-$('csv').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const lines=(await f.text()).replace(/^\uFEFF/,'').split(/\r?\n/),parse=l=>[...l.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m=>(m[1]??m[2]).replace(/""/g,'"').trim()),i=parse(lines[0]).findIndex(x=>/^(symbol|ticker)$/i.test(x));if(i<0)throw Error('CSV needs a Symbol or Ticker header');setSymbols(clean(lines.slice(1).map(l=>parse(l)[i]||'').join(' ')))}catch(e){$('status').textContent=e.message}};
-const saved=read('apex-last-quotes-v20',read('apex-last-quotes-v12',{})),savedInterval=String(read('apex-refresh-v20',60));if([...$('interval').options].some(o=>o.value===savedInterval))$('interval').value=savedInterval;if(saved&&typeof saved==='object'&&!Array.isArray(saved)){data=mergeQuotes({},saved);if(Object.values(data).some(q=>latest(q)))$('status').textContent='Saved historical quotes from this browser · awaiting validated refresh';}render();schedule();if(apiBase())refresh();else $('status').textContent='Local Edition: start npm.cmd start and open http://127.0.0.1:8787/. No cloud connection.';
+function schedule(){
+ clearInterval(timer);
+ const seconds=terminal.settings().interval;
+ if(seconds)timer=setInterval(()=>{if(!document.hidden)refresh()},seconds*1000);
+}
+function setSymbols(next){
+ if(!next.length){$('status').textContent='No valid symbols';return}
+ generation++;symbols=next;write('apex-symbols-v11',next);$('symbols').value=next.join(', ');
+ terminal.updateMarket(data,symbols,null);refresh();
+}
+const detailRequests=new Map();
+async function loadDrawerChart(symbol,range){
+ if(!apiBase())throw Error('Charts require the Windows local service.');
+ if(range==='1D'&&details[symbol]?.chart&&Date.now()-(details[symbol].loadedAt||0)<300000)return details[symbol].chart;
+ const key=symbol+':'+range;
+ if(detailRequests.has(key))return detailRequests.get(key);
+ const job=(async()=>{
+  if(range!=='1D'){
+   const u=quoteUrl('/api/history',[symbol]);u.searchParams.set('range',range);
+   return (await fetchJson(u,30000)).chart;
+  }
+  const body=await fetchJson(quoteUrl('/api/details',[symbol]),30000);
+  if(!body.details?.[symbol])throw Error('Chart unavailable');
+  details[symbol]={...body.details[symbol],loadedAt:Date.now()};
+  render();
+  return details[symbol].chart;
+ })().finally(()=>detailRequests.delete(key));
+ detailRequests.set(key,job);
+ return job;
+}
+$('refresh').onclick=refresh;
+$('interval').onchange=()=>{terminal.saveInterval(+$('interval').value);schedule()};
+$('save').onclick=()=>setSymbols(clean($('symbols').value));
+$('reset').onclick=()=>{
+ if(symbols.join(' ')!==DEFAULT.join(' ')&&confirm('Replace the current watchlist with the original 90 symbols?'))setSymbols(DEFAULT.slice());
+};
+$('csv').onchange=async e=>{
+ try{
+  const f=e.target.files[0];
+  if(!f)return;
+  if(f.size>MAX_IMPORT_BYTES)throw Error('Maximum CSV import size is 256 KB.');
+  const lines=(await f.text()).replace(/^\ufeff/,'').split(/\r?\n/);
+  const parse=line=>[...line.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m=>(m[1]??m[2]).replace(/""/g,'"').trim());
+  const i=parse(lines[0]).findIndex(x=>/^(symbol|ticker)$/i.test(x));
+  if(i<0)throw Error('CSV needs a Symbol or Ticker header');
+  setSymbols(clean(lines.slice(1).map(line=>parse(line)[i]||'').join(' ')));
+ }catch(error){$('status').textContent=error.message}
+ finally{e.target.value=''}
+};
+const saved=read('apex-last-quotes-v20',read('apex-last-quotes-v12',{}));
+if(saved&&typeof saved==='object'&&!Array.isArray(saved))data=mergeQuotes({},saved);
+terminal=createTerminal({render,schedule,details:s=>details[s],chart:loadDrawerChart,columns:()=>[...cols,...EXTRA_COLUMNS],diagnostics:loadDiagnostics,
+ sortState:()=>({key:sortKey,direction}),applySort:(key,nextDirection)=>{sortKey=sortKeys.has(key)?key:'watch';direction=nextDirection===-1?-1:1;write('apex-sort-v20',{key:sortKey,direction});render()}});
+terminal.updateMarket(data,symbols,null);
+if(Object.values(data).some(q=>latest(q)))$('status').textContent='Saved browser observations · awaiting validated refresh';
+schedule();
+let tableWidth=0;
+new ResizeObserver(([entry])=>{
+ if(entry.contentRect.width!==tableWidth){tableWidth=entry.contentRect.width;applyPinned()}
+}).observe(document.querySelector('.table-wrap'));
+if(apiBase())refresh();else $('status').textContent='Local Edition: start npm.cmd start and open http://127.0.0.1:8787/.';
 </script></body></html>

@@ -3,12 +3,24 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {decodePricing,selectNightTick} from '../night-stream.mjs';
 import {rateLimitDelayMs,requestSignal,shouldOpenCircuit} from '../lib/yahoo-provider.mjs';
+import {DEFAULT_GROUPS, GROUP_SCHEMA_VERSION} from '../web/terminal-settings.mjs';
 
 const html=await readFile(new URL('../index.html',import.meta.url),'utf8'),bat=await readFile(new URL('../OPEN_AUREUS_APEX.bat',import.meta.url),'utf8');
 
 test('default watchlist retains exactly 90 unique symbols',()=>{
  const match=html.match(/DEFAULT='([^']+)'\.split\(' '\)/);assert.ok(match);const symbols=match[1].split(' ');
  assert.equal(symbols.length,90);assert.equal(new Set(symbols).size,90);
+});
+
+test('group schema classifies every default symbol and supports overlapping themes',()=>{
+ const match=html.match(/DEFAULT='([^']+)'\.split\(' '\)/);assert.ok(match);const symbols=match[1].split(' ');
+ const assignments=Object.fromEntries(symbols.map(symbol=>[symbol,DEFAULT_GROUPS.filter(group=>group.symbols.includes(symbol)).map(group=>group.id)]));
+ assert.equal(GROUP_SCHEMA_VERSION,2);
+ assert.deepEqual(symbols.filter(symbol=>assignments[symbol].length===0),[]);
+ assert.ok(assignments.TSLA.includes('consumer')&&assignments.TSLA.includes('autonomy')&&assignments.TSLA.includes('ai-platforms'));
+ assert.ok(assignments['TSLA.TO'].includes('consumer')&&assignments['NVDA.TO'].includes('semiconductors'));
+ assert.ok(assignments.CEV.includes('income')&&assignments.CBRS.includes('semiconductors')&&assignments.SPCX.includes('space'));
+ assert.ok(symbols.filter(symbol=>assignments[symbol].length>1).length>=20);
 });
 
 test('all 13 required columns remain sortable and missing values sort last',()=>{
