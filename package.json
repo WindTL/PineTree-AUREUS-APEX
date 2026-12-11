@@ -9,10 +9,13 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "test": "node --test --test-reporter=spec",
+    "price-alerts": "node --env-file-if-exists=.env scripts/price-alerts.mjs",
     "validate:live": "node scripts/live-validation.mjs",
-    "audit:watchlist": "node scripts/watchlist-audit.mjs"
+    "audit:watchlist": "node scripts/watchlist-audit.mjs",
+    "audit:groups": "node scripts/group-audit.mjs"
   },
   "dependencies": {
+    "nodemailer": "10.6.2",
     "yahoo-finance2": "4.0.6"
   }
 }

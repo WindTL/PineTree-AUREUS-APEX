@@ -116,6 +116,28 @@ test('attention weights are bounded, visible and do not duplicate a price shock'
   assert.doesNotMatch(model.summary,/NVDA|Positive|%/);
 });
 
+test('group strength uses a comparable benchmark and reports transparent data health',()=>{
+  const settings=normalizeSettings();
+  const quotes={NVDA:regular('NVDA',106),AMD:regular('AMD',104),SMH:regular('SMH',102),SPY:regular('SPY',101)};
+  const model=buildIntelligence({quotes,symbols:Object.keys(quotes),settings,session:'REGULAR',now});
+  const semis=model.groups.find(group=>group.id==='semiconductors');
+  assert.equal(semis.members,2);
+  assert.equal(semis.count,2);
+  assert.ok(Math.abs(semis.average-5)<1e-9);
+  assert.ok(Math.abs(semis.median-5)<1e-9);
+  assert.equal(semis.benchmark,'SMH');
+  assert.ok(Math.abs(semis.benchmarkChange-2)<1e-9);
+  assert.ok(Math.abs(semis.relative-3)<1e-9);
+  assert.equal(semis.latest,2);
+  assert.equal(semis.issues,0);
+  assert.equal(semis.health,'HEALTHY');
+  const missing=buildIntelligence({quotes:{...quotes,AMD:undefined},symbols:Object.keys(quotes),settings,session:'REGULAR',now})
+    .groups.find(group=>group.id==='semiconductors');
+  assert.equal(missing.latest,1);
+  assert.equal(missing.issues,1);
+  assert.equal(missing.health,'DEGRADED');
+});
+
 test('momentum requires actual observations within the same basis and near target sample time',()=>{
   const p=regular('NVDA').latest, t=Date.parse(p.quoteTimestamp);
   const sample=(minutes,price,session='REGULAR')=>({time:t-minutes*60000,price,session,date:p.tradingDate,
@@ -172,6 +194,24 @@ test('V10.1 scope allows 100 Watchlist symbols plus all reference symbols and mi
 
 test('settings migration keeps old refresh, whitelists import and rejects unsafe sources',()=>{
   assert.equal(loadSettings({getItem:key=>key==='apex-refresh-v20'?'120':null}).interval,120);
+  assert.deepEqual(normalizeSettings({group:'semiconductors'}).activeGroups,['semiconductors']);
+  assert.deepEqual(normalizeSettings({activeGroups:['health','technology','invalid','health']}).activeGroups,['health','technology']);
+  assert.equal(normalizeSettings({activeGroups:['health','technology']}).group,'all');
+  assert.deepEqual(normalizeSettings({activeGroups:['ungrouped']}).activeGroups,['ungrouped']);
+  const migrated=normalizeSettings({version:1,groups:[{id:'technology',name:'Old technology',symbols:['MSFT']},{id:'local',name:'Local',symbols:['DIS']}]});
+  assert.equal(migrated.groupSchema,2);
+  assert.ok(migrated.groups.find(group=>group.id==='technology').symbols.includes('TSLA')===false);
+  assert.ok(migrated.groups.find(group=>group.id==='technology').symbols.includes('MSFT.TO'));
+  assert.deepEqual(migrated.groups.find(group=>group.id==='local').symbols,['DIS']);
+  const views=normalizeSettings({savedViews:[{id:'view-ai',name:'AI leaders',search:'NV',quick:'gainers',
+    activeGroups:['semiconductors','invalid'],columns:['symbol','latestPrice','quality'],pinned:['latestPrice','invalid'],
+    session:'REGULAR',sortKey:'latestPct',sortDirection:-1},{id:'../bad',name:'Unsafe'}],activeView:'view-ai'});
+  assert.equal(views.savedViews.length,1);
+  assert.deepEqual(views.savedViews[0].activeGroups,['semiconductors']);
+  assert.deepEqual(views.savedViews[0].columns,['symbol','latestPrice','quality']);
+  assert.deepEqual(views.savedViews[0].pinned,['latestPrice']);
+  assert.equal(views.savedViews[0].sortDirection,-1);
+  assert.equal(views.activeView,'view-ai');
   const imported=importSettings(JSON.stringify({version:1,token:'secret',theme:'platinum',weights:{move:100},
     events:[{symbol:'NVDA',kind:'earnings',date:'2026-12-05',source:'javascript:alert(1)'},
       {symbol:'NVDA',kind:'payment',date:'2026-12-05',source:'https://example.com/release?crumb=secret'}]}));

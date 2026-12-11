@@ -2,6 +2,10 @@ import {buildIntelligence, COMPONENTS, EVENT_KINDS, freshness, quoteChange, vali
 import {collectAlerts, exportReadiness, reconcileAlerts} from '../lib/terminal-alerts.mjs';
 import {marketClock, TERMINAL_REFERENCES, terminalSymbols} from '../lib/terminal-session.mjs';
 import {buildMarketSnapshot} from '../lib/market-snapshot.mjs';
+import {LEADERSHIP_LABELS, profileFor, riskAssessment} from '../lib/security-profiles.mjs';
+import {buildCatalystRadar, CATALYST_KINDS, normalizeCatalyst, selectCatalystCard} from '../lib/market-catalysts.mjs';
+import {CATALYST_BULLETIN} from '../lib/catalyst-bulletin.mjs';
+import {addDays, dateKey} from '../lib/market-time.mjs';
 import {EXTRA_COLUMNS, LAYOUTS, MAX_IMPORT_BYTES, MODES, PRESETS, SESSIONS, SYMBOL, THEMES, WIDGETS,
   importSettings, loadSettings, normalizeEvents, normalizeSettings, saveSettings, sourceLink} from './terminal-settings.mjs';
 import {clearMemory, exportMemory, openMarketMemory, readSamples, readState, recordObservations,
@@ -13,6 +17,7 @@ export const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&am
 const number = x => typeof x === 'number' && Number.isFinite(x);
 const decimal = (x,digits=2) => number(x) ? x.toFixed(digits) : '—';
 const percent = x => number(x) ? (x > 0 ? '+' : '')+x.toFixed(2)+'%' : '—';
+const points = x => number(x) ? (x > 0 ? '+' : '')+x.toFixed(2)+' pp' : 'N/A';
 const price = (x,currency) => number(x) ? x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:currency==='FX'?5:2}) : '—';
 const color = x => x>0?'up':x<0?'down':'muted';
 const FRESH = ['REALTIME','RECENT','DELAYED'];
@@ -26,6 +31,40 @@ const formatMove = n => '<span class="number '+color(n)+'">'+percent(n)+'</span>
 const CARD_NAMES = {'^GSPC':'S&P 500','^IXIC':'Nasdaq Composite','^VIX':'VIX','^VXN':'VXN','VOO':'VOO','NVDA':'NVDA','USDCAD=X':'USD/CAD','BTC-USD':'Bitcoin'};
 const LABELS = {up:'Large gain %',down:'Large loss %',extended:'Extended move %',high:'Near 52W high %',low:'Near 52W low %',
   earnings:'Earnings lead days',dividends:'Dividend lead days',index:'Index move %',breadth:'Breadth spread pp',coverage:'Minimum coverage %',vix:'VIX warning threshold'};
+const GROUP_ZH = {funds:'核心指數與 ETF',semiconductors:'半導體與 AI 硬件',infrastructure:'AI 基建與電力',quantum:'量子計算',
+  technology:'核心科技', 'ai-platforms':'AI 軟件與平台',health:'醫藥與醫療科技',space:'太空與新興科技',
+  consumer:'消費、媒體與電商',industrials:'工業與自動化',autonomy:'機器人、電動車與自動駕駛',materials:'材料與礦業',
+  financials:'金融與市場數據',income:'現金與收益',macro:'宏觀／指數／外匯／加密',ungrouped:'其他／未分類'};
+const CATALYST_STATUS = {confirmed:'已公告',reported:'媒體報導 · 未確認',estimated:'日期估計',unverified:'待核實',observed:'已觀察'};
+const CATALYST_DIRECTIONS = {upside:['上行留意','up'],downside:['下行留意','down'],'two-sided':['雙向波動','warn']};
+const SEC_STATUS = {disabled:'SEC 自動公告尚未啟用',partial:'SEC 申報分批更新中',ready:'SEC 申報已更新',
+  backoff:'SEC 暫停查詢，稍後重試',unavailable:'SEC 暫時無法連線',loading:'正在確認 SEC 申報狀態'};
+const catalystKey = row => JSON.stringify([row.symbol,row.phase,row.kind,row.date,row.title]);
+
+function catalystMarkup(row,{showSymbol=false,links=false,summary=true}={}) {
+  const observed=row.kind==='price-move';
+  const title=observed ? formatMove(row.change)+' <span>'+esc(row.title)+'</span>' : esc(row.title);
+  const source=links && row.sourceUrl
+    ? '<a href="'+esc(row.sourceUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(row.sourceName)+'</a>'
+    : esc(row.sourceName);
+  const when=observed ? [row.date,row.session.replaceAll('_',' '),row.freshness,time(row.quoteTimestamp)].join(' · ')
+    : row.date+(row.end?' 至 '+row.end:'')+' · '+CATALYST_KINDS[row.kind];
+  return '<article class="catalyst-row"><div class="catalyst-meta">'+(showSymbol?symbolButton(row.symbol):'')+
+    '<span class="catalyst-badge '+(row.status==='reported'?'warn':row.status==='confirmed'?'up':'')+'">'+
+    esc(CATALYST_STATUS[row.status])+'</span><small>'+esc(when)+'</small></div>'+
+    '<div class="catalyst-title">'+title+'</div>'+(summary&&row.summary?'<p>'+esc(row.summary)+'</p>':'')+
+    '<small class="catalyst-source">'+source+'</small></article>';
+}
+
+function latestPriceDisplay(item) {
+  const {p,q,status} = item || {};
+  if (!p || status==='NO_QUOTE') return {text:'—',detail:'Latest price unavailable'};
+  const unit = q?.currency==='PTS' ? 'PTS' : p.currency || q?.currency;
+  const prefix = unit==='USD' ? 'US$' : unit==='CAD' ? 'C$' : '';
+  const suffix = unit && !prefix && unit!=='FX' && unit!=='PTS' ? ' '+unit : '';
+  const text = prefix+price(p.price,q?.currency)+suffix;
+  return {text,detail:['Latest '+text,status,p.session,time(p.quoteTimestamp),p.source].filter(Boolean).join(' · ')};
+}
 
 export function saveDownload(value, filename) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json;charset=utf-8'}));
@@ -82,7 +121,7 @@ function eventMarkup(event) {
   const source=sourceLink(event.source);
   return esc(EVENT_KINDS[event.kind]+' · '+event.date+(event.end?' to '+event.end:'')+' · '+event.confidence+
     (event.timing?' · '+event.timing:'')+(number(event.amount)?' · '+event.amount+' '+(event.currency || ''):''))
-    +' · '+(source?'<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Source ↗</a>':esc(event.source));
+    +' · '+(source?'<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Source</a>':esc(event.source));
 }
 
 export function createTerminal(bridge) {
@@ -91,12 +130,124 @@ export function createTerminal(bridge) {
   let alertRecords={}, readiness=null, provider=null, previousState=null, previousExport=null, memoryStatus='';
   let drawerSymbol=null, chartRange='1D', drawerChart=null, chartError='', chartLoading=false, chartToken=0, showExplanation=false;
   let drag=null, audio=null, cachedClock=null, clockMinute=-1, lastRefreshModel=0, settingsSection='all';
+  let profileAnchor=null, profileTimer=null, profileCloseTimer=null;
+  let radar=null, secFeed={status:'loading',events:[]}, secInFlight=false, secScope='', nextSecCheck=0;
   let persistQueue=Promise.resolve(), memoryEpoch=0;
   const memory = openMarketMemory(globalThis.indexedDB).catch(error=>{memoryStatus=error.message;return null});
   const visible = key => !$(key).hidden && !settings.collapsed.includes(key);
   const layout = () => settings.focus ? ['watchlist'] : settings.layouts[settings.mode];
   const activeCore = () => settings.core.filter(symbol=>symbols.includes(symbol));
   const selectedSession = () => settings.sessions[settings.mode];
+
+  function positionSecurityPopover(anchor) {
+    const popover=$('securityPopover');
+    if (!anchor?.isConnected || popover.hidden) return;
+    const rect=anchor.getBoundingClientRect(), width=popover.offsetWidth, height=popover.offsetHeight, gap=12, margin=10;
+    const right=rect.right+gap, leftSide=rect.left-width-gap;
+    let left=right+width<=innerWidth-margin?right:leftSide;
+    let top=rect.top-18;
+    if (left<margin) {
+      left=Math.max(margin,Math.min(rect.left,innerWidth-width-margin));
+      top=rect.bottom+gap+height<=innerHeight-margin ? rect.bottom+gap : rect.top-height-gap;
+    }
+    top=Math.max(margin,Math.min(top,innerHeight-height-margin));
+    popover.style.left=Math.round(left)+'px';
+    popover.style.top=Math.round(top)+'px';
+  }
+
+  function securityProfileMarkup(symbol,{drawer=false}={}) {
+    const item=items[symbol], tags=item?.tags || settings.groups.filter(group=>group.symbols.includes(symbol));
+    const profile=profileFor(symbol,tags), p=item?.p;
+    const risk=riskAssessment(profile,{move:item?.move,status:model?.live.observations[symbol]?.status});
+    const groupNames=tags.map(group=>GROUP_ZH[group.id] || group.name).join(' · ') || '未分類';
+    const scopes=profile.leaderGroups.map(id=>GROUP_ZH[id] || id).join(' · ');
+    const riskClass=risk.level==='LOW'?'risk-low':risk.level==='MEDIUM'?'risk-medium':risk.level==='HIGH'?'risk-high':'risk-very-high';
+    const level=({'LOW':'低','MEDIUM':'中等','HIGH':'高','VERY HIGH':'很高'})[risk.level];
+    const riskSummary=risk.score===null?'N/A':risk.score+'<small>/100 · '+level+'</small>';
+    const scoreDetails=risk.score===null?'基礎風險待評估。':'基礎 '+risk.base+' · 時段波動 '+(risk.movePoints===null?'未計入':('+'+risk.movePoints));
+    const source=profile.source
+      ? (drawer?'<a href="'+esc(profile.source[1])+'" target="_blank" rel="noopener noreferrer">'+esc(profile.source[0])+'</a>':esc(profile.source[0]))
+      : (profile.hasProfile?'本地研究初稿 · 一手來源待補':'基本資料待核實');
+    const leadership=profile.hasProfile&&!profile.source&&profile.leadership!=='ASSET'?'初評 · '+LEADERSHIP_LABELS[profile.leadership]:LEADERSHIP_LABELS[profile.leadership];
+    return '<header class="security-popover-head"><div><span class="security-symbol">'+esc(symbol)+'</span><small>'+esc(profile.type)+
+      (profile.alias?' · 參考標的 '+esc(profile.canonical):'')+'</small><h3>'+esc(profile.name)+'</h3></div>'+
+      '<span class="leadership-badge '+profile.leadership.toLowerCase()+'">'+esc(leadership)+'</span></header>'+
+      well('基本資料',profile.business)+profileCatalysts(symbol,drawer)+'<div class="security-columns">'+well('護城河',profile.moat)+well('獨特優勢',profile.edge)+'</div>'+
+      well('板塊地位 · 本地研究判斷',profile.leaderReason+(scopes?' · '+scopes:''))+
+      '<section class="security-risk '+riskClass+'"><div class="security-risk-head"><span>風險指數 <small>本地觀察分</small></span><strong>'+riskSummary+'</strong></div>'+
+      (risk.score===null?'':'<div class="security-risk-track" aria-hidden="true"><i style="width:'+risk.score+'%"></i></div>')+
+      '<p>'+esc(scoreDetails)+'</p>'+(risk.drivers.length?'<p>'+esc(risk.drivers.join(' · '))+'</p>':'')+'</section>'+
+      '<footer><span>自選分類 · '+esc(groupNames)+'</span><span>行情 · '+esc(p?[item?.status,p.session,time(p.quoteTimestamp)].filter(Boolean).join(' · '):'暫無行情')+'</span>'+
+      '<span>資料依據 · '+source+'</span>'+(drawer?'<small>基礎分為本地研究評估。已驗證且新鮮的時段漲跌絕對值達 3%／5%／10% 時增加 4／8／14 分，上限 100。'+
+      (profile.alias?' 基礎分沿用參考標的，未計入掛牌幣別、對沖或憑證結構風險。':'')+'</small>':'<small>點擊代號查看資料來源及計分方式</small>')+'</footer>';
+  }
+
+  function renderSecurityPopover(symbol,anchor) {
+    if (!anchor.isConnected || $('drawer').open || $('settingsDialog').open) return;
+    const popover=$('securityPopover');
+    popover.innerHTML=securityProfileMarkup(symbol);
+    popover.hidden=false;
+    popover.scrollTop=0;
+    anchor.setAttribute('aria-describedby','securityPopover');
+    positionSecurityPopover(anchor);
+  }
+
+  function well(label,value) {
+    return '<section class="security-well"><h4>'+esc(label)+'</h4><p>'+esc(value)+'</p></section>';
+  }
+
+  function profileCatalysts(symbol,drawer) {
+    const {news,moves,upcoming,followUp}=selectCatalystCard(radar?.bySymbol[symbol]);
+    const render=rows=>rows.slice(0,drawer?8:1).map(row=>catalystMarkup(row,{links:drawer})).join('');
+    const followUpSource=drawer && followUp?.followUpUrl
+      ? '<small><a href="'+esc(followUp.followUpUrl)+'" target="_blank" rel="noopener noreferrer">查看公司申報</a></small>' : '';
+    const followUpMarkup=followUp
+      ? '<div class="security-catalyst-followup"><h5>下一步觀察 <span class="catalyst-badge warn">日期未定</span></h5>'+
+        '<p>'+esc(followUp.followUp)+'</p>'+followUpSource+'</div>' : '';
+    const movesMarkup=moves.length?'<section class="security-catalyst-move"><h4>行情異動</h4>'+
+      moves.slice(0,drawer?4:1).map(row=>'<p>'+formatMove(row.change)+' <span>'+esc(row.title)+'</span></p>'+
+        '<small>'+esc([row.session.replaceAll('_',' '),row.freshness,time(row.quoteTimestamp),row.sourceName].join(' · '))+'</small>').join('')+'</section>' : '';
+    let markup='<div class="security-catalysts"><section class="security-catalyst-news"><h4>近期發生</h4>'+
+      (news.length?render(news):'<p class="micro">近 14 天暫未收錄公司消息。</p>')+'</section>'+
+      '<section><h4>即將發生</h4>'+(upcoming.length?render(upcoming):followUp?'':'<p class="micro">未來 14 天暫未收錄日程。</p>')+
+      followUpMarkup+'</section>'+movesMarkup+'</div>';
+    if (drawer && news.some(row=>row.kind==='acquisition')) {
+      const cutoff=addDays(dateKey(Date.now()),-13);
+      const previous=CATALYST_BULLETIN.map(normalizeCatalyst).filter(row=>row?.symbol===symbol && row.kind==='acquisition' && row.date<cutoff);
+      if (previous.length) markup+='<section class="security-catalysts"><h4>較早相關消息</h4>'+
+        previous.map(row=>catalystMarkup(row,{links:true})).join('')+'</section>';
+    }
+    return markup;
+  }
+
+  function showSecurityPopover(anchor,delay=350) {
+    const symbol=anchor?.dataset.symbol;
+    if (!symbol) return;
+    if (profileAnchor===anchor) {
+      clearTimeout(profileCloseTimer);
+      return;
+    }
+    hideSecurityPopover();
+    profileAnchor=anchor;
+    profileTimer=setTimeout(()=>renderSecurityPopover(symbol,anchor),delay);
+  }
+
+  function hideSecurityPopover() {
+    clearTimeout(profileTimer);
+    clearTimeout(profileCloseTimer);
+    profileAnchor?.removeAttribute('aria-describedby');
+    profileAnchor=null;
+    $('securityPopover').hidden=true;
+  }
+
+  function deferSecurityPopoverClose() {
+    clearTimeout(profileTimer);
+    if ($('securityPopover').hidden) return hideSecurityPopover();
+    clearTimeout(profileCloseTimer);
+    profileCloseTimer=setTimeout(()=>{
+      if (!profileAnchor?.matches(':hover,:focus-visible') && !$('securityPopover').matches(':hover')) hideSecurityPopover();
+    },200);
+  }
 
   function updateClock() {
     const now=Date.now(), minute=Math.floor(now/60000);
@@ -114,7 +265,7 @@ export function createTerminal(bridge) {
       status.innerHTML='<b class="session-chip">'+esc(clock.session.replaceAll('_',' '))+'</b><span>US equity calendar · '+esc(clock.day)+'</span>'+
         '<span>'+(clock.tradingDay?(clock.earlyClose?'Early close':'Trading day'):'Market holiday / weekend')+'</span>'+
         '<span>Next <b>'+esc(clock.next?.session.replaceAll('_',' ') || '—')+'</b> in <b id="countdown" class="number"></b></span>'+
-        '<span id="quickExport" class="version" title="V10.1 export readiness">Export · awaiting refresh</span><a href="#watchlist">Jump to watchlist ↓</a>';
+        '<span id="quickExport" class="version" title="V10.1 export readiness">Export · awaiting refresh</span><a href="#watchlist">Jump to watchlist</a>';
     }
     $('countdown').textContent=alignClock(now,clock.next?.time);
     if (model && now-lastRefreshModel>60000 && !document.hidden) updateModel(observed);
@@ -159,22 +310,95 @@ export function createTerminal(bridge) {
   }
 
   function syncControls() {
+    syncCatalystNotes();
     $('dashboardMode').innerHTML=options(Object.entries(MODES),settings.mode);
     $('comparisonSession').innerHTML=options(Object.entries(SESSIONS),selectedSession());
     $('search').value=settings.search;
     $('interval').value=String(settings.interval);
     $('quickFilter').value=settings.quick;
-    const groupOptions=[['all','All groups'],...settings.groups.map(g=>[g.id,g.name])];
+    const groupOptions=[['all','All groups'],['ungrouped','Ungrouped'],...settings.groups.map(g=>[g.id,g.name])];
+    const heatOptions=[['all','All groups'],...settings.groups.map(g=>[g.id,g.name])];
     const heat=$('heatGroup').value || 'all';
     $('groupFilter').innerHTML=options(groupOptions,settings.group);
-    $('heatGroup').innerHTML=options(groupOptions,groupOptions.some(([key])=>key===heat)?heat:'all');
+    $('heatGroup').innerHTML=options(heatOptions,heatOptions.some(([key])=>key===heat)?heat:'all');
+    $('savedView').innerHTML=options([['','選擇已存檢視'],...settings.savedViews.map(view=>[view.id,view.name])],settings.activeView || '');
+    $('deleteView').disabled=!settings.activeView;
+    if (settings.activeView) $('viewName').value=settings.savedViews.find(view=>view.id===settings.activeView)?.name || '';
+    renderSectorFilters();
+  }
+
+  function viewSnapshot(id,name) {
+    const sort=bridge.sortState();
+    return {id,name,search:settings.search,quick:settings.quick,activeGroups:settings.activeGroups,
+      columns:settings.columns,pinned:settings.pinned,session:selectedSession(),sortKey:sort.key,sortDirection:sort.direction};
+  }
+
+  function saveCurrentView() {
+    const selected=settings.savedViews.find(view=>view.id===settings.activeView);
+    const name=$('viewName').value.trim() || selected?.name || '檢視 '+(settings.savedViews.length+1);
+    const id=selected?.id || 'view-'+Date.now().toString(36);
+    const next=viewSnapshot(id,name);
+    save({savedViews:[...settings.savedViews.filter(view=>view.id!==id),next],activeView:id},{table:false});
+    syncControls();
+    $('viewStatus').textContent='已儲存：'+name;
+  }
+
+  function applySavedView(id) {
+    const view=settings.savedViews.find(entry=>entry.id===id);
+    if (!view) {
+      save({activeView:null},{table:false});
+      $('viewName').value='';
+      syncControls();
+      return;
+    }
+    save({search:view.search,quick:view.quick,activeGroups:view.activeGroups,columns:view.columns,pinned:view.pinned,
+      sessions:{...settings.sessions,[settings.mode]:view.session},activeView:view.id},{derive:true,layout:false});
+    bridge.applySort(view.sortKey,view.sortDirection);
+    syncControls();
+    $('viewName').value=view.name;
+    $('viewStatus').textContent='已套用：'+view.name;
+  }
+
+  function deleteSavedView() {
+    const view=settings.savedViews.find(entry=>entry.id===settings.activeView);
+    if (!view || !confirm('刪除已存檢視「'+view.name+'」？')) return;
+    save({savedViews:settings.savedViews.filter(entry=>entry.id!==view.id),activeView:null},{table:false});
+    $('viewName').value='';
+    syncControls();
+    $('viewStatus').textContent='已刪除：'+view.name;
+  }
+
+  function renderSectorFilters() {
+    const active=new Set(settings.activeGroups);
+    const classified=new Set(settings.groups.flatMap(group=>group.symbols.filter(symbol=>symbols.includes(symbol))));
+    const ungrouped=symbols.filter(symbol=>!classified.has(symbol));
+    const stats=new Map((model?.groups || []).map(group=>[group.id,group]));
+    const buttons=[{id:'all',name:'全部',detail:'All',count:symbols.length},...settings.groups.map(group=>{
+      const members=group.symbols.filter(symbol=>symbols.includes(symbol)).length,stat=stats.get(group.id);
+      const market=stat?.count ? ' · '+stat.count+'/'+members+' 有效 · '+percent(stat.average) : ' · 行情 N/A';
+      return {id:group.id,name:GROUP_ZH[group.id] || group.name,detail:(GROUP_ZH[group.id]?group.name:'自訂群組')+market,count:members};
+    }),{id:'ungrouped',name:GROUP_ZH.ungrouped,detail:'Unclassified',count:ungrouped.length}];
+    $('sectorChips').innerHTML=buttons.map(group=>{
+      const pressed=group.id==='all'?!active.size:active.has(group.id);
+      return '<button type="button" class="sector-chip" data-sector="'+esc(group.id)+'" aria-pressed="'+pressed+'">'+
+        '<span>'+esc(group.name)+'</span><small>'+esc(group.detail)+' · '+group.count+'</small></button>';
+    }).join('');
+    const selected=buttons.filter(group=>group.id!=='all'&&active.has(group.id));
+    const matched=active.size?symbols.filter(symbol=>[...active].some(id=>id==='ungrouped'
+      ? !classified.has(symbol):settings.groups.find(group=>group.id===id)?.symbols.includes(symbol))):symbols;
+    $('sectorFilterSummary').textContent=selected.length
+      ? selected.length+' 個已選 · '+matched.length+' 個代號 · 符合任一板塊'
+      : '分類覆蓋 '+classified.size+'/'+symbols.length+' · 未分類 '+ungrouped.length;
   }
 
   function updateModel(evaluateAlerts) {
     const now=Date.now();
     lastRefreshModel=now;
+    hideSecurityPopover();
     model=buildIntelligence({quotes,symbols,settings,session:selectedSession(),samples,now});
     items=Object.fromEntries(model.items.map(item=>[item.symbol,item]));
+    updateCatalysts(now);
+    renderSectorFilters();
     const requested=terminalSymbols(symbols);
     readiness=metadata.quotes ? exportReadiness(buildMarketSnapshot(requested,{...metadata,quotes},{now}),activeCore()) : null;
     $('quickExport').textContent=readiness?'Export · '+readiness.status+' · '+readiness.latest+'/'+readiness.requested:'Export · awaiting refresh';
@@ -213,8 +437,10 @@ export function createTerminal(bridge) {
   }
 
   function updateMarket(data, list, body, {record=false}={}) {
+    const listChanged=list.join(',')!==symbols.join(',');
     quotes=data;
     symbols=list.slice();
+    if (listChanged) syncCatalystNotes();
     if (body) metadata=body;
     else if (metadata.quotes && !record) metadata={};
     provider=metadata.provider ?? null;
@@ -222,6 +448,7 @@ export function createTerminal(bridge) {
     observed=observed || record;
     updateModel(record && wasObserved);
     if (!record) return;
+    refreshSecCatalysts();
     const epoch=memoryEpoch, now=Date.now(), savedSymbols=symbols, savedQuotes=quotes;
     persistQueue=persistQueue.catch(()=>{}).then(async()=>{
       const db=await memory;
@@ -288,12 +515,18 @@ export function createTerminal(bridge) {
 
   function renderMovers() {
     const x=model.breadth, o=model.overnight, count=Number($('moverCount').value);
-    const row=item=>'<div class="list-line">'+symbolButton(item.symbol)+formatMove(item.change)+'</div>';
+    const row=entry=>{
+      const latest=latestPriceDisplay(items[entry.symbol]);
+      return '<div class="list-line mover-line">'+symbolButton(entry.symbol)+
+        '<div class="mover-values"><span class="number latest-price" title="'+esc(latest.detail)+'">'+esc(latest.text)+'</span>'+
+        formatMove(entry.change)+'</div></div>';
+    };
     const missing=activeCore().filter(symbol=>quotes[symbol]?.usOvernightEligible && !o.observations[symbol]);
     const delayed=Object.values(o.observations).filter(x=>x.status==='DELAYED').length;
     const realtime=Object.values(o.observations).filter(x=>x.status==='REALTIME').length;
     const wasOpen=$('overnightList')?.open;
     $('moversBody').innerHTML='<p class="block-note">'+esc(timingLabel(x.window))+' · '+x.valid+'/'+x.requested+' comparable</p>'+
+      '<p class="block-note quote-legend">Latest price · selected-session change</p>'+
       '<div class="mover-grid"><div><h3 class="up">↑ Gainers</h3>'+(x.gainers.slice(0,count).map(row).join('') || empty('—'))+
       '</div><div><h3 class="down">↓ Losers</h3>'+(x.losers.slice(0,count).map(row).join('') || empty('—'))+'</div></div>'+
       '<p class="block-note">Overnight '+o.valid+'/'+o.requested+' '+(o.window.historical?'historical':'· '+realtime+' realtime · '+delayed+' delayed')+
@@ -308,21 +541,42 @@ export function createTerminal(bridge) {
       $('heatmapBody').innerHTML=empty('Heatmap paused in Low Power Mode.');
       return;
     }
-    const group=$('heatGroup').value, mode=$('heatMode').value, observation=model.breadth.observations;
+    const group=$('heatGroup').value, mode=$('heatMode').value, rank=$('groupRank').value, observation=model.breadth.observations;
     const scroll=$('heatmapBody').querySelector('.tiles')?.scrollTop || 0;
     let rows=model.items.filter(x=>(group==='all'||x.tags.some(g=>g.id===group))&&(mode!=='core'||x.core));
     if (mode==='size') rows=rows.filter(x=>observation[x.symbol]).sort((a,b)=>Math.abs(observation[b.symbol].change)-Math.abs(observation[a.symbol].change));
     const tiles=rows.map(item=>{
       const match=observation[item.symbol], p=match?.p, q=item.q;
       const direction=match ? color(match.change) : 'na';
-      const title=[item.symbol,'Latest '+price(item.p?.price,q?.currency),'Regular '+price(q?.regular?.price,q?.currency),
-        p?.source || item.p?.source,time(p?.quoteTimestamp || item.p?.quoteTimestamp),p?.session || item.p?.session,
-        match?.status || item.status,item.tags.map(x=>x.name).join(', ')].filter(Boolean).join(' · ');
-      return '<button class="tile '+direction+'" data-symbol="'+esc(item.symbol)+'" title="'+esc(title)+'" aria-label="'+esc(title+' · '+percent(match?.change))+
-        '"><span>'+esc(item.symbol)+'</span><span>'+(match?percent(match.change):'N/A')+'</span></button>';
+      const latest=latestPriceDisplay(item);
+      const change=match?percent(match.change):'N/A';
+      const comparison=[(p?.session || model.breadth.window.session)+' change '+change];
+      if (p && p.quoteTimestamp!==item.p?.quoteTimestamp) comparison.push(time(p.quoteTimestamp),match.status,p.source);
+      const title=[item.symbol,latest.detail,'Regular '+price(q?.regular?.price,q?.currency),
+        ...comparison,item.tags.map(x=>x.name).join(', ')].filter(Boolean).join(' · ');
+      return '<button class="tile '+direction+'" data-symbol="'+esc(item.symbol)+'" title="'+esc(title)+'" aria-label="'+esc(title)+
+        '"><span>'+esc(item.symbol)+'</span><span class="number latest-price">'+esc(latest.text)+'</span><span>'+change+'</span></button>';
     }).join('');
+    const groupValue=entry=>rank==='average'?entry.average:rank==='health'?entry.availability:entry.relative;
+    const ranked=[...model.groups].filter(entry=>entry.members>0).sort((a,b)=>{
+      const av=groupValue(a),bv=groupValue(b),am=!number(av),bm=!number(bv);
+      return am||bm ? am===bm?a.name.localeCompare(b.name):am?1:-1 : bv-av || a.issues-b.issues || a.name.localeCompare(b.name);
+    });
+    const strength='<div class="group-strength" role="table" aria-label="板塊相對強弱與數據健康度">'+
+      '<div class="group-strength-head" role="row"><span># · 板塊</span><span>平均／中位</span><span>相對基準</span><span>市場廣度</span><span>數據健康度</span></div>'+
+      ranked.map((entry,index)=>{
+        const healthClass=entry.health==='HEALTHY'?'up':entry.health==='DEGRADED'?'down':'warn';
+        const detail=[entry.name,'平均 '+percent(entry.average),'中位 '+percent(entry.median),entry.benchmark?'相對 '+entry.benchmark+' '+points(entry.relative):'無適用基準',
+          entry.count+'/'+entry.members+' 可比較',entry.latest+'/'+entry.members+' 有最新行情',entry.issues+' 個異常'].join(' · ');
+        return '<button type="button" class="group-strength-row" data-sector="'+esc(entry.id)+'" role="row" title="'+esc(detail)+'" aria-label="'+esc(detail)+'">'+
+          '<span><b>'+String(index+1)+'</b> '+esc(GROUP_ZH[entry.id] || entry.name)+'</span><span class="number '+color(entry.average)+'">'+percent(entry.average)+'<small>'+percent(entry.median)+'</small></span>'+
+          '<span class="number '+color(entry.relative)+'">'+points(entry.relative)+'<small>'+(entry.benchmark?'vs '+esc(entry.benchmark):'N/A')+'</small></span>'+
+          '<span>↑ '+entry.advancing+' · ↓ '+entry.declining+'<small>'+entry.count+'/'+entry.members+' comparable</small></span>'+
+          '<span class="'+healthClass+'">'+esc(entry.health)+'<small>'+entry.latest+'/'+entry.members+' latest · '+entry.issues+' issues</small></span></button>';
+      }).join('')+'</div>';
     $('heatmapBody').innerHTML='<p class="block-note">'+esc(timingLabel(model.breadth.window))+'</p>'+
-      '<div class="heat-groups">'+model.groups.filter(g=>g.count>0).slice(0,5).map(g=>'<button class="inline-button" data-heat="'+esc(g.id)+'">'+esc(g.name)+' '+percent(g.average)+'</button>').join('')+'</div>'+
+      '<p class="block-note quote-legend">Validated selected-session change · relative strength uses the stated comparable benchmark</p>'+strength+
+      '<p class="block-note quote-legend">Latest price · selected-session change</p>'+
       (tiles?'<div class="tiles" tabindex="0" aria-label="Scrollable watchlist heatmap">'+tiles+'</div>':empty('No symbols in this scope.'));
     if (tiles) $('heatmapBody').querySelector('.tiles').scrollTop=scroll;
   }
@@ -337,7 +591,129 @@ export function createTerminal(bridge) {
     }).join('')+'</div>':empty('No sourced future events match this window.');
   }
 
+  function updateCatalysts(now=Date.now()) {
+    const notes=settings.catalystNotes.map(row=>({...row,sourceName:'本機筆記／'+row.sourceName}));
+    radar=buildCatalystRadar({
+      symbols,quotes,events:model?.events,
+      localEvents:[...secFeed.events,...CATALYST_BULLETIN,...notes],now
+    });
+  }
+
+  async function refreshSecCatalysts() {
+    const scope=symbols.join(','), now=Date.now();
+    if (!scope || secInFlight || scope===secScope && now<nextSecCheck) return;
+    secScope=scope;
+    nextSecCheck=now+45000;
+    secInFlight=true;
+    try {
+      const response=await fetch('/api/catalysts?'+new URLSearchParams({symbols:scope}),{
+        cache:'no-store',signal:AbortSignal.timeout(22000)
+      });
+      if (!response.ok) throw Error('SEC feed unavailable');
+      const result=await response.json();
+      if (symbols.join(',')!==scope) return;
+      secFeed={
+        status:Object.hasOwn(SEC_STATUS,result.status)?result.status:'unavailable',
+        events:Array.isArray(result.events)?result.events.slice(0,500).map(normalizeCatalyst).filter(Boolean):[],
+        coverage:result.coverage,checkedAt:result.checkedAt
+      };
+      if (secFeed.status==='disabled') nextSecCheck=now+600000;
+    } catch {
+      secFeed={...secFeed,status:'unavailable'};
+    } finally {
+      secInFlight=false;
+      updateCatalysts();
+      if (visible('catalysts')) renderCatalysts();
+    }
+  }
+
+  function renderCatalysts() {
+    if (!radar) return;
+    const direction=$('catalystDirection').value;
+    const candidates=radar.signals.filter(row=>direction==='all'||direction===row.direction);
+    const renderRows=rows=>rows.map(row=>catalystMarkup(row,{showSymbol:true,links:true})).join('');
+    const renderSignal=row=>{
+      const [label,tone]=CATALYST_DIRECTIONS[row.direction];
+      const detail=row.basis==='observed' && row.session
+        ? '<small>'+esc(row.session.replaceAll('_',' ')+' · '+row.freshness+' · '+time(row.quoteTimestamp))+'</small>' : '';
+      const basis={observed:'行情已觀察',conditional:'條件式',event:'事件觀察'}[row.basis];
+      const source=row.catalyst?.sourceUrl
+        ? '<small class="catalyst-source"><a href="'+esc(row.catalyst.sourceUrl)+'" target="_blank" rel="noopener noreferrer">'+
+          esc(row.catalyst.sourceName)+'</a></small>' : '';
+      return '<article class="catalyst-row"><div class="catalyst-meta">'+symbolButton(row.symbol)+
+        '<span class="catalyst-badge '+tone+'">'+label+'</span><span class="catalyst-badge">'+basis+'</span>'+
+        (row.catalyst?'<span class="catalyst-badge">'+esc(CATALYST_STATUS[row.catalyst.status])+'</span>':'')+
+        '</div><p>'+row.reasons.map(esc).join(' · ')+'</p>'+detail+
+        (row.basis!=='conditional' && row.catalyst?.summary?'<p class="micro">'+esc(row.catalyst.summary)+'</p>':'')+
+        source+'</article>';
+    };
+    const column=(label,period,rows,render,fallback)=>
+      '<section class="catalyst-column"><h3>'+label+' <small>'+period+' · '+rows.length+'</small></h3>'+
+      '<div class="catalyst-list">'+(rows.length?render(rows.slice(0,20)):empty(fallback))+'</div>'+
+      (rows.length>20?'<small class="catalyst-limit">顯示前 20 筆</small>':'')+'</section>';
+    $('catalystBody').innerHTML=
+      column('近期焦點','近 14 天',radar.recent,renderRows,'暫無已收錄消息或達門檻異動。')+
+      column('即將發生','未來 14 天',radar.upcoming,renderRows,'暫無已收錄事件。')+
+      column('波動候選','目前訊號',candidates,rows=>rows.map(renderSignal).join(''),'目前沒有符合此篩選的代號。');
+    const coverage=secFeed.coverage;
+    const readyCoverage=number(coverage?.checked) && number(coverage.matched) && secFeed.status!=='disabled'
+      ? ' · '+coverage.checked+'/'+coverage.matched+' 個可對應 SEC 代號已查詢' : '';
+    $('catalystFeedStatus').textContent='來源：行情日曆、已收錄消息、本機筆記。'+
+      SEC_STATUS[secFeed.status]+readyCoverage+(secFeed.checkedAt?' · '+time(secFeed.checkedAt):'')+'。';
+  }
+
+  function syncCatalystNotes() {
+    $('catalystSymbols').innerHTML=options(symbols.map(symbol=>[symbol,symbol]));
+    const notes=settings.catalystNotes;
+    $('catalystLocalList').innerHTML=notes.length?'<ul class="catalyst-notes">'+notes.map((row,index)=>
+      '<li><span>'+esc(row.symbol+' · '+row.date+' · '+row.title)+'</span><button type="button" class="tiny" data-remove-catalyst="'+index+
+      '" aria-label="移除 '+esc(row.symbol+' '+row.title)+'">移除</button></li>').join('')+'</ul>':'';
+  }
+
+  function addCatalystNote(event) {
+    event.preventDefault();
+    const form=event.currentTarget, fields=new FormData(form), status=$('catalystFormStatus');
+    const row=normalizeCatalyst({...Object.fromEntries(fields),symbol:String(fields.get('symbol')).trim().toUpperCase(),material:fields.has('material')});
+    const today=dateKey(Date.now());
+    if (!row || !symbols.includes(row.symbol)) {
+      status.textContent='請選擇自選清單代號，並填寫日期、標題和有效的 HTTPS 來源。';
+      return;
+    }
+    if (fields.get('scenario') && !row.scenario) {
+      status.textContent='請填寫觸發該方向前需要符合的條件。';
+      return;
+    }
+    if (row.scenario && row.status!=='confirmed') {
+      status.textContent='條件式方向需要有公司或監管公告作為事件依據。';
+      return;
+    }
+    if (String(fields.get('followUp') ?? '').trim() && !row.followUp) {
+      status.textContent='未定日期的觀察事項須附於已公告或已有媒體報導的近期事件。';
+      return;
+    }
+    if (row.phase==='recent' ? row.date>today : row.date<today) {
+      status.textContent='日期與所選時間分類不符。';
+      return;
+    }
+    const notes=settings.catalystNotes.filter(note=>catalystKey(note)!==catalystKey(row));
+    if (notes.length>=100) {
+      status.textContent='已達 100 筆本機消息上限，請先移除舊消息。';
+      return;
+    }
+    save({catalystNotes:[row,...notes]},{derive:true});
+    syncCatalystNotes();
+    form.reset();
+    form.elements.date.value=today;
+    status.textContent='已儲存 '+row.symbol+' 的消息。';
+  }
+
   function renderAlerts() {
+    const delivery = metadata.priceAlerts;
+    const labels = {MAIL_NOT_CONFIGURED:'SMTP setup needed', MAIL_CONFIG_INVALID:'Check local SMTP setup',
+      WAITING:'Starting', NO_RULES:'No rules', MARKET_CLOSED:'Outside regular session', WATCHING:'Watching',
+      QUOTES_UNAVAILABLE:'Quotes unavailable', STORAGE_ERROR:'Check local rule storage'};
+    $('priceEmailStatus').textContent=(labels[delivery?.state] || 'Waiting for service')+
+      (delivery?.needsReview?' · Delivery unconfirmed':delivery?.lastSent?' · Last accepted '+time(new Date(delivery.lastSent).toISOString()):'');
     const now=Date.now(), filter=$('alertView').value, severity=$('alertSeverity').value, term=$('alertSymbol').value.toUpperCase().trim();
     const all=Object.values(alertRecords);
     const unread=x=>x.resolved==null && (x.action==='unread' || (x.action==='snoozed' && x.snoozeUntil<=now));
@@ -357,6 +733,13 @@ export function createTerminal(bridge) {
 
   function renderQuality() {
     const q=model.quality, r=readiness;
+    const availability=q.requested?q.latest/q.requested:null;
+    const referenceIntegrity=q.latest?(q.latest-q.referenceIssues)/q.latest:null;
+    const comparable=model.breadth.requested?model.breadth.valid/model.breadth.requested:null;
+    const health=availability!==null&&availability>=.98&&!q.referenceIssues&&!q.STALE&&!q.UNVERIFIED&&!q.PROVIDER_UNAVAILABLE
+      ? 'HEALTHY':availability!==null&&availability>=.85?'WATCH':'DEGRADED';
+    $('dataHealthTone').textContent=health;
+    $('dataHealthTone').className='tag '+(health==='HEALTHY'?'up':health==='DEGRADED'?'down':'warn');
     const metrics=[['Requested (watchlist)',q.requested],['Rows returned',q.returned],['Latest prices',q.latest],['Regular prices',q.regular],
       ['Current session',q.current],['Reference issues',q.referenceIssues],['Realtime',q.REALTIME],['Recent',q.RECENT],['Delayed',q.DELAYED],
       ['Historical',q.HISTORICAL],['Stale',q.STALE],['Missing',q.NO_QUOTE],['Unverified',q.UNVERIFIED],['Unsupported session',q.SESSION_NOT_SUPPORTED],
@@ -364,7 +747,12 @@ export function createTerminal(bridge) {
       ['Yahoo avg. request',number(provider?.averageResponseTimeMs)?provider.averageResponseTimeMs+' ms':'—'],
       ['Yahoo provider',provider?.status || '—'],['Rate limit',provider?.paused?'PAUSED':provider?.status?'Normal':'—'],
       ['Chart backoff',provider?.chartPaused?'PAUSED':provider?.status?'Normal':'—']];
-    $('qualityBody').innerHTML='<div class="quality-grid">'+metrics.map(([label,value])=>'<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('')+'</div>'+
+    const ratio=value=>number(value)?(value*100).toFixed(1)+'%':'N/A';
+    $('qualityBody').innerHTML='<div class="health-overview"><div><small>最新行情覆蓋</small><strong>'+ratio(availability)+'</strong><span>'+q.latest+'/'+q.requested+'</span></div>'+
+      '<div><small>目前比較窗口</small><strong>'+ratio(comparable)+'</strong><span>'+model.breadth.valid+'/'+model.breadth.requested+' comparable</span></div>'+
+      '<div><small>基準價格完整</small><strong>'+ratio(referenceIntegrity)+'</strong><span>'+q.referenceIssues+' reference issues</span></div></div>'+
+      '<p class="block-note">健康狀態不把歷史行情冒充即時行情；覆蓋、比較窗口及基準異常分開計算。</p>'+
+      '<div class="quality-grid">'+metrics.map(([label,value])=>'<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('')+'</div>'+
       (r?'<p class="block-note">'+esc(readinessText(r))+'</p>':'')+
       (previousState?'<p class="micro">Previous refresh · '+esc(time(new Date(previousState.time).toISOString())+' · '+previousState.tone+' · '+previousState.latest+' valid prices')+'</p>':'')+
       (previousExport?'<p class="micro">Previous export · '+esc(time(new Date(previousExport.time).toISOString())+' · '+previousExport.latest+'/'+previousExport.requested+' valid prices')+'</p>':'')+
@@ -381,6 +769,7 @@ export function createTerminal(bridge) {
     if (visible('breadth')) renderBreadth();
     if (visible('priority')) renderPriority();
     if (visible('movers')) renderMovers();
+    if (visible('catalysts')) renderCatalysts();
     if (visible('heatmap')) renderHeatmap();
     if (visible('events')) renderEvents();
     if (visible('alerts')) renderAlerts();
@@ -407,6 +796,9 @@ export function createTerminal(bridge) {
         advancing,declining,unchanged,missing,stale,coverage,referenceDay},
         priority_symbols:model.items.filter(x=>x.score.score>0).sort((a,b)=>b.score.score-a.score.score).slice(0,8)
           .map(x=>({symbol:x.symbol,attention_score:x.score.score,components_available:x.score.completeness})),
+        group_strength:model.groups.map(x=>({id:x.id,name:x.name,members:x.members,comparable:x.count,average_change_percent:x.average,
+          median_change_percent:x.median,benchmark:x.benchmark,benchmark_change_percent:x.benchmarkChange,
+          relative_strength_percentage_points:x.relative,latest_quotes:x.latest,data_issues:x.issues,health:x.health})),
         active_alerts:Object.values(alertRecords).filter(x=>x.resolved==null).map(x=>({rule:x.rule,symbol:x.symbol,severity:x.severity})),
         upcoming_events:model.events.map(x=>({symbol:x.symbol,kind:x.kind,date:x.date,end:x.end,confidence:x.confidence})),
         data_quality_summary:model.quality});
@@ -440,6 +832,7 @@ export function createTerminal(bridge) {
       '<div><small>Regular</small><b>'+price(q?.regular?.price,q?.currency)+' '+formatMove(quoteChange(q?.regular))+'</b></div></div>'+
       '<p>'+esc([time(p?.quoteTimestamp),p?.source,p?.session,item?.status || p?.freshnessStatus].filter(Boolean).join(' · '))+'</p>'+
       '<button class="tiny" id="toggleCore" aria-pressed="'+core+'"'+(symbols.includes(symbol)?'':' disabled')+'>'+(core?'★ Core Watch':'☆ Mark Core Watch')+'</button></section>'+
+      '<section class="security-profile" aria-label="標的基本資料">'+securityProfileMarkup(symbol,{drawer:true})+'</section>'+
       '<section class="drawer-sect"><h3>Session breakdown</h3>'+sessionRows.map(([label,point])=>'<div class="list-line"><span>'+label+'</span><small>'+quoteFields(point,q?.currency)+'</small></div>').join('')+'</section>'+
       '<section class="drawer-sect" id="drawerExplain"><h3>Attention score '+(item?item.score.score+'/100 · '+item.score.completeness+'/8 inputs':'—')+'</h3>'+
       '<p class="micro">Information priority. Relative '+(item?.relative?decimal(item.relative.value)+' pp vs '+esc(item.benchmark)+' · '+esc(item.relative.basis.replaceAll('_',' ')):'N/A')+'</p>'+
@@ -459,7 +852,7 @@ export function createTerminal(bridge) {
       '<p>Reference '+price(p?.referencePrice,q?.currency)+' · '+esc([p?.referenceType,time(p?.referenceTimestamp),p?.referenceTimestampStatus].filter(Boolean).join(' · '))+'</p>'+
       '<p>'+esc([p?.sourceField,p?.quoteType,p?.timestampMeaning,p?.validationStatus,metadata.warning].filter(Boolean).join(' · '))+'</p>'+
       (q?.manualOvernight?'<p>Manually imported reference '+price(q.manualOvernight.price,q?.currency)+' · '+esc(time(q.manualOvernight.time))+'</p>':'')+
-      '<button class="tiny" id="drawerDiagnostic">Quote diagnostics</button> <a href="https://finance.yahoo.com/quote/'+encodeURIComponent(symbol)+'/" target="_blank" rel="noopener noreferrer">Yahoo Finance ↗</a></section>';
+      '<button class="tiny" id="drawerDiagnostic">Quote diagnostics</button> <a href="https://finance.yahoo.com/quote/'+encodeURIComponent(symbol)+'/" target="_blank" rel="noopener noreferrer">Yahoo Finance</a></section>';
     $('drawerParts')?.addEventListener('toggle',event=>{showExplanation=event.target.open});
   }
 
@@ -491,6 +884,7 @@ export function createTerminal(bridge) {
 
   function openDrawer(symbol, explain) {
     if (!terminalSymbols(symbols).includes(symbol)) return;
+    hideSecurityPopover();
     drawerSymbol=symbol;
     chartRange='1D';
     drawerChart=null;
@@ -530,7 +924,7 @@ export function createTerminal(bridge) {
   const selectField=(name,label,entries)=>'<label>'+esc(label)+'<select data-setting="'+name+'">'+options(entries,settings[name])+'</select></label>';
   const checkField=(name,label)=>'<label class="checkline"><input type="checkbox" data-setting="'+name+'"'+(settings[name]?' checked':'')+'> '+esc(label)+'</label>';
   const arrows=(type,id)=>'<button data-shift="'+type+'" data-key="'+esc(id)+'" data-step="-1" aria-label="Move up">↑</button>'+
-    '<button data-shift="'+type+'" data-key="'+esc(id)+'" data-step="1" aria-label="Move down">↓</button>';
+    '<button data-shift="'+type+'" data-key="'+esc(id)+'" data-step="1" aria-label="Move down">Lower</button>';
   const orderFeature=(type,key)=>' data-order-type="'+type+'" data-key="'+esc(key)+'" draggable="true"';
 
   function renderSettings() {
@@ -579,13 +973,13 @@ export function createTerminal(bridge) {
       '<p class="micro">Up to 50,000 timestamped observations and 200 entries per snapshot history. Alert history retains up to 1,000 entries.</p>'+
       '<div class="settings-row"><button class="tiny" data-cmd="export-settings">Export settings</button><label class="tiny">Import settings <input type="file" id="settingImport" accept=".json,application/json"></label>'+
       '<button class="tiny" data-cmd="restore-settings">Restore defaults</button></div></fieldset>';
-    toolbox.innerHTML=settingsSection==='columns'?columnPanel:appearance+dashboard+columnPanel+groups+scoring+events+storage;
+    toolbox.innerHTML=settingsSection==='columns'?columnPanel:settingsSection==='groups'?groups:appearance+dashboard+columnPanel+groups+scoring+events+storage;
     toolbox.scrollTop=offset;
   }
 
   function showSettings(section='all') {
     settingsSection=section;
-    $('settingsTitle').textContent=section==='columns'?'Column manager':'Terminal settings';
+    $('settingsTitle').textContent=section==='columns'?'Column manager':section==='groups'?'板塊與主題分類':'Terminal settings';
     $('settingsStatus').textContent='';
     renderSettings();
     $('settingsBody').scrollTop=0;
@@ -687,7 +1081,7 @@ export function createTerminal(bridge) {
         save({layouts:{...settings.layouts,[settings.mode]:LAYOUTS[settings.mode]},collapsed:[],focus:false},{layout:true});
         renderWidgets();
       } else if (cmd==='restore-settings') {
-        save({...normalizeSettings(),events:settings.events,ranges:settings.ranges},{derive:true,layout:true});
+        save({...normalizeSettings(),events:settings.events,ranges:settings.ranges,catalystNotes:settings.catalystNotes},{derive:true,layout:true});
         syncControls(); bridge.schedule();
       } else if (cmd==='export-settings') return saveDownload(settings,'AUREUS_APEX_Settings.json');
       else if (cmd==='event-template') {
@@ -712,8 +1106,13 @@ export function createTerminal(bridge) {
   document.addEventListener('click',event=>{
     const control=event.target.closest('button, a[data-nav-widget]');
     if (!control) return;
-    const {collapse,symbol,chart,heat,alertAction,alertId,navWidget}=control.dataset;
-    if (collapse) {
+    const {collapse,symbol,chart,heat,alertAction,alertId,navWidget,sector}=control.dataset;
+    if (sector) {
+      const active=sector==='all'?[]:settings.activeGroups.includes(sector)
+        ? settings.activeGroups.filter(id=>id!==sector):[...settings.activeGroups,sector];
+      save({activeGroups:active,group:active.length===1?active[0]:'all'});
+      syncControls();
+    } else if (collapse) {
       save({collapsed:settings.collapsed.includes(collapse)?settings.collapsed.filter(x=>x!==collapse):[...settings.collapsed,collapse]},{layout:true,table:false});
       renderWidgets();
       $(collapse).querySelector('[data-collapse]').focus({preventScroll:true});
@@ -734,11 +1133,50 @@ export function createTerminal(bridge) {
     if (control.id==='toggleCore') { setCore(drawerSymbol); renderDrawer(); $('toggleCore').focus(); }
     if (control.id==='drawerDiagnostic') { $('drawer').close(); bridge.diagnostics([drawerSymbol]); }
   });
+  document.addEventListener('pointerover',event=>{
+    if (event.pointerType && event.pointerType!=='mouse' && event.pointerType!=='pen') return;
+    const anchor=event.target.closest('.symbol-button[data-symbol]');
+    if (anchor && !anchor.contains(event.relatedTarget)) showSecurityPopover(anchor);
+  });
+  document.addEventListener('pointerout',event=>{
+    const anchor=event.target.closest('.symbol-button[data-symbol]');
+    if (anchor===profileAnchor && anchor && !anchor.contains(event.relatedTarget)) deferSecurityPopoverClose();
+  });
+  $('securityPopover').addEventListener('pointerenter',()=>clearTimeout(profileCloseTimer));
+  $('securityPopover').addEventListener('pointerleave',deferSecurityPopoverClose);
+  document.addEventListener('focusin',event=>{
+    const anchor=event.target.closest('.symbol-button[data-symbol]');
+    if (anchor?.matches(':focus-visible')) showSecurityPopover(anchor,0);
+  });
+  document.addEventListener('focusout',event=>{
+    if (event.target===profileAnchor) hideSecurityPopover();
+  });
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&profileAnchor)hideSecurityPopover();});
+  document.addEventListener('scroll',event=>{
+    if (event.target===$('securityPopover') || !profileAnchor) return;
+    if (profileAnchor.isConnected && profileAnchor.matches(':hover,:focus-visible')) positionSecurityPopover(profileAnchor);
+    else if (!$('securityPopover').matches(':hover')) hideSecurityPopover();
+  },true);
+  addEventListener('resize',hideSecurityPopover);
   $('closeDrawer').onclick=()=>$('drawer').close();
   $('drawer').addEventListener('close',()=>{chartToken++;});
   $('settingsOpen').onclick=()=>showSettings();
   $('railSettings').onclick=()=>showSettings();
   $('columnsOpen').onclick=()=>showSettings('columns');
+  $('manageGroups').onclick=()=>showSettings('groups');
+  $('catalystDirection').onchange=renderCatalysts;
+  $('catalystForm').onsubmit=addCatalystNote;
+  $('catalystForm').elements.date.value=dateKey(Date.now());
+  $('catalystLocalList').onclick=event=>{
+    const button=event.target.closest('button[data-remove-catalyst]');
+    if (!button) return;
+    const index=Number(button.dataset.removeCatalyst);
+    const note=settings.catalystNotes[index];
+    if (!note) return;
+    save({catalystNotes:settings.catalystNotes.filter((_,i)=>i!==index)},{derive:true});
+    syncCatalystNotes();
+    $('catalystFormStatus').textContent='已移除 '+note.symbol+' 的本機消息。';
+  };
   $('closeSettings').onclick=$('doneSettings').onclick=()=>$('settingsDialog').close();
   $('settingsBody').onchange=chooseSettings;
   $('settingsBody').onclick=settingsClick;
@@ -760,17 +1198,26 @@ export function createTerminal(bridge) {
   $('dashboardMode').onchange=()=>save({mode:$('dashboardMode').value},{derive:true,layout:true});
   $('focusMode').onclick=()=>{save({focus:!settings.focus},{layout:true,table:false});renderWidgets();};
   $('quickFilter').onchange=()=>save({quick:$('quickFilter').value});
-  $('groupFilter').onchange=()=>save({group:$('groupFilter').value});
+  $('groupFilter').onchange=()=>{
+    const group=$('groupFilter').value;
+    save({group,activeGroups:group==='all'?[]:[group]});
+    syncControls();
+  };
   $('search').oninput=()=>save({search:$('search').value});
+  $('savedView').onchange=()=>applySavedView($('savedView').value);
+  $('saveView').onclick=saveCurrentView;
+  $('deleteView').onclick=deleteSavedView;
+  $('viewName').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();saveCurrentView();}};
   $('comparisonSession').onchange=()=>save({sessions:{...settings.sessions,[settings.mode]:$('comparisonSession').value}},{derive:true});
-  for (const [id,render] of [['priorityFilter',renderPriority],['moverCount',renderMovers],['heatGroup',renderHeatmap],['heatMode',renderHeatmap],
+  for (const [id,render] of [['priorityFilter',renderPriority],['moverCount',renderMovers],['heatGroup',renderHeatmap],['heatMode',renderHeatmap],['groupRank',renderHeatmap],
     ['eventType',renderEvents],['eventHorizon',renderEvents],['alertView',renderAlerts],['alertSeverity',renderAlerts]]) $(id).onchange=render;
   $('alertSymbol').oninput=renderAlerts;
   $('clearResolved').onclick=()=>{alertRecords=Object.fromEntries(Object.entries(alertRecords).filter(([,x])=>x.resolved==null));persistAlerts();renderAlerts();};
   applyAppearance(); syncControls(); applyLayout(); updateClock();
   setInterval(()=>{if (!document.hidden) updateClock();},1000);
-  return {updateMarket, extendExport, rememberExport, syncControls, settings:()=>settings, item:s=>items[s], readiness:()=>readiness,
-    filter:s=>s.includes(settings.search.toUpperCase()) && (settings.group==='all' || items[s]?.tags.some(g=>g.id===settings.group))
+  return {updateMarket, extendExport, rememberExport, syncControls, hideSecurityPopover, settings:()=>settings, item:s=>items[s], readiness:()=>readiness,
+    filter:s=>s.includes(settings.search.toUpperCase()) && (!settings.activeGroups.length || settings.activeGroups.some(id=>id==='ungrouped'
+      ? !items[s]?.tags.length:items[s]?.tags.some(g=>g.id===id)))
       && (!model || matches(items[s] || {},settings.quick,model)),
     saveInterval:value=>save({interval:value},{table:false}), openDrawer, renderWidgets};
 }

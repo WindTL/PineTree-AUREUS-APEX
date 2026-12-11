@@ -12,38 +12,57 @@ from playwright.sync_api import expect, sync_playwright
 
 
 FIXED = "2026-12-03T19:30:00+00:00"
+MOD_OVERNIGHT = "2026-12-07T04:00:00+00:00"
 REFS = ["^GSPC", "^IXIC", "^VIX", "^VXN", "VOO", "NVDA", "USDCAD=X", "BTC-USD", "CADUSD=X"]
 
 
 def fixture(symbol):
     prices = {"^GSPC": 7440, "^IXIC": 24910, "^VIX": 25, "^VXN": 32, "VOO": 681,
-              "NVDA": 150, "DIS": 109, "SPMO": 115, "QQQ": 644, "CADUSD=X": .72, "BTC-USD": 52000}
+              "NVDA": 150, "DIS": 109, "SPMO": 115, "QQQ": 644, "VFV.TO": 145.25, "CADUSD=X": .72, "BTC-USD": 52000}
     price = prices.get(symbol)
     if price is None:
         return {}
     index = symbol.startswith("^")
     fx = symbol.endswith("=X")
     crypto = symbol.endswith("-USD")
+    canadian = symbol.endswith(".TO")
+    currency = "CAD" if canadian else "USD"
     state = "FX" if fx else "CRYPTO_24_7" if crypto else "REGULAR"
-    kind = "INDEX" if index else "FX" if fx else "CRYPTO" if crypto else "US_EQUITY"
+    kind = "INDEX" if index else "FX" if fx else "CRYPTO" if crypto else "CA_EQUITY" if canadian else "US_EQUITY"
     reference = price / (1.06 if symbol == "NVDA" else .97 if symbol == "DIS" else 1.001)
-    point = dict(symbol=symbol, price=price, currency="USD", session=state, source="Browser fixture",
+    point = dict(symbol=symbol, price=price, currency=currency, session=state, source="Browser fixture",
                  sourceField="regularMarketPrice", quoteTimestamp="2026-12-03T19:29:30.000Z",
                  fetchedTimestamp="2026-12-03T19:30:00.000Z", tradingDate="2026-12-03",
                  referencePrice=reference, referenceTimestamp="2026-12-02T21:00:00.000Z",
                  referenceType="CONTINUOUS_PROVIDER_PREVIOUS_CLOSE" if fx or crypto else "PREVIOUS_REGULAR_CLOSE_PROVIDER",
                  freshnessStatus="REALTIME", validationStatus="VALID", changePercent=(price / reference - 1)*100,
                  quoteType="PROVIDER_PRICE_OBSERVATION", timestampMeaning="PROVIDER_OBSERVATION")
-    return dict(symbol=symbol, currency="FX" if fx else "PTS" if index else "USD",
+    return dict(symbol=symbol, currency="FX" if fx else "PTS" if index else currency,
                 quoteType="INDEX" if index else "CURRENCY" if fx else "CRYPTOCURRENCY" if crypto else "EQUITY",
                 profile=dict(kind=kind, zone="UTC" if crypto else "America/New_York",
-                             calendar="INDEX" if index else "FX" if fx else "24/7" if crypto else "US",
+                             calendar="INDEX" if index else "FX" if fx else "24/7" if crypto else "CA" if canadian else "US",
                              supportsExtended=kind == "US_EQUITY", supportsOvernight=kind == "US_EQUITY"),
                 currentSession=state, currentSessionStatus="REALTIME", latest=point,
                 regular=point if state == "REGULAR" else None, dayLow=price*.98, dayHigh=price*1.02)
 
 
-def offline_routes(page):
+def mod_overnight_fixture():
+    quote = fixture("NVDA")
+    point = dict(
+        quote["latest"], symbol="MOD", price=221.6, currency="USD",
+        session="OVERNIGHT", source="Yahoo Finance", sourceField="overnightMarketPrice",
+        quoteTimestamp="2026-12-07T03:57:19.000Z", fetchedTimestamp=MOD_OVERNIGHT,
+        tradingDate="2026-12-07", referencePrice=221.6 / 1.5541,
+        referenceTimestamp="2026-12-04T21:00:00.000Z", referenceType="MOST_RECENT_REGULAR_CLOSE",
+        freshnessStatus="DELAYED", delaySeconds=900, changePercent=55.41,
+    )
+    return dict(
+        quote, symbol="MOD", currentSession="OVERNIGHT", currentSessionStatus="DELAYED",
+        latest=point, overnight=point, regular=None, dayLow=None, dayHigh=None,
+    )
+
+
+def offline_routes(page, *, quote_overrides=None, fetched_at="2026-12-03T19:30:00.000Z"):
     calls = []
     series = dict(points=[140, 145, 144, 150], trend=7.14,
                   start="2026-12-03T14:30:00.000Z", end="2026-12-03T19:25:00.000Z")
@@ -56,15 +75,18 @@ def offline_routes(page):
         if url.path == "/api/quotes":
             if params.get("references") == ["1"]:
                 syms = list(dict.fromkeys(syms + REFS))
-            values = {s: fixture(s) for s in syms}
-            result = dict(version="3.0.0", quotes=values, fetchedAt="2026-12-03T19:30:00.000Z",
+            values = {s: quote_overrides[s] if quote_overrides and s in quote_overrides else fixture(s) for s in syms}
+            result = dict(version="3.0.0", quotes=values, fetchedAt=fetched_at,
                           provider=dict(status="AVAILABLE", paused=False), warning="",
+                          priceAlerts=dict(state="MAIL_NOT_CONFIGURED", lastScan=None, lastSent=None, needsReview=False),
                           coverage=dict(requested=len(syms), returned=sum(bool(x) for x in values.values()),
                                         currentSession=sum(bool(x) for x in values.values())))
         elif url.path == "/api/details":
             result = {"details": {s: {"chart": series} for s in syms}}
         elif url.path == "/api/history":
             result = {"chart": series}
+        elif url.path == "/api/catalysts":
+            result = {"status": "disabled", "events": []}
         else:
             result = {"summary": {"apiConnectivity": "AVAILABLE"}, "symbols": {}}
         route.fulfill(json=result)
@@ -92,7 +114,7 @@ def verify_download(page, expected):
     return value
 
 
-def fixture_test(browser, base):
+def fixture_test(browser, base, shots=None):
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()
     errors = []
@@ -100,6 +122,81 @@ def fixture_test(browser, base):
     page.clock.install(time=datetime.fromisoformat(FIXED))
     calls = offline_routes(page)
     ready(page, base, 90)
+    expect(page.locator("#sectorFilterSummary")).to_have_text("分類覆蓋 90/90 · 未分類 0")
+    expect(page.locator("#sectorChips [data-sector=semiconductors] small")).to_contain_text("· 20")
+    expect(page.locator("#sectorChips [data-sector=ungrouped] small")).to_contain_text("· 0")
+    expect(page.locator("#heatmapBody .group-strength-row")).to_have_count(15)
+    expect(page.locator("#heatmapBody .group-strength-row").filter(has_text="半導體與 AI 硬件")).to_contain_text("vs SMH")
+    heatmap_box = page.locator("#heatmap").bounding_box()
+    priority_box = page.locator("#priority").bounding_box()
+    assert heatmap_box["width"] > priority_box["width"] * 1.8, "Group strength must use the full dashboard row"
+    expect(page.locator("#dataHealthTone")).to_have_text("DEGRADED")
+    if shots:
+        page.screenshot(path=shots / "v3-flagship-command-center.png", animations="disabled")
+    mod = page.locator("#rows .symbol-button[data-symbol=MOD]")
+    card = page.locator("#securityPopover")
+    mod.scroll_into_view_if_needed()
+    mod.hover()
+    assert mod.evaluate("(button) => button.matches(':hover')"), errors
+    expect(card).to_be_visible()
+    expect(card).to_contain_text("Modine Manufacturing")
+    expect(card).to_contain_text("護城河")
+    expect(card).to_contain_text("近期發生")
+    expect(card).to_contain_text("即將發生")
+    expect(card).to_contain_text("資料中心散熱專業供應商")
+    expect(card.locator(".security-risk")).to_contain_text("/100")
+    card.hover()
+    expect(card).to_be_visible()
+    assert calls.count("/api/quotes") == 1 and "/api/details" not in calls
+    if shots:
+        page.screenshot(path=shots / "v3-security-hover-card.png", animations="disabled")
+    page.mouse.move(1400, 80)
+    expect(card).to_be_hidden()
+    nvda_profile = page.locator("#rows .symbol-button[data-symbol=NVDA]")
+    nvda_profile.hover()
+    expect(card).to_contain_text("細分市場龍頭")
+    expect(card).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(card).to_be_hidden()
+    nvda_profile.focus()
+    expect(card).to_be_visible()
+    expect(nvda_profile).to_have_attribute("aria-describedby", "securityPopover")
+    page.keyboard.press("Escape")
+    expect(card).to_be_hidden()
+    mod.click()
+    expect(page.locator("#drawer .security-profile")).to_contain_text("Modine 季報")
+    expect(page.locator("#drawer .security-profile a")).to_have_attribute("href", re.compile(r"^https://www\.sec\.gov/"))
+    page.keyboard.press("Escape")
+    expect(page.locator("#catalystBody").get_by_text("Broadcom 季度及全年財報", exact=True).first).to_be_visible()
+    page.locator("#catalystDirection").select_option("downside")
+    expect(page.locator("#catalystBody .catalyst-column").last).to_contain_text("目前沒有符合")
+    page.locator("#catalystDirection").select_option("all")
+    page.locator("#catalysts .catalyst-entry > summary").click()
+    form = page.locator("#catalystForm")
+    form.locator("[name=symbol]").fill("MOD")
+    form.locator("[name=date]").fill("2026-12-03")
+    form.locator("[name=title]").fill("驗收：本機消息")
+    form.locator("[name=sourceName]").fill("驗收來源")
+    form.locator("[name=sourceUrl]").fill("https://example.test/news")
+    form.get_by_role("button", name="儲存消息").click()
+    expect(page.locator("#catalystFormStatus")).to_have_text("已儲存 MOD 的消息。")
+    expect(page.locator("#catalystBody .catalyst-column").first).to_contain_text("驗收：本機消息")
+    page.reload()
+    expect(page.locator("#status")).to_contain_text("Fetch ")
+    expect(page.locator("#catalystBody .catalyst-column").first).to_contain_text("驗收：本機消息")
+    page.locator("#catalysts .catalyst-entry > summary").click()
+    page.locator("#catalystLocalList button").click()
+    expect(page.locator("#catalystBody .catalyst-column").first).not_to_contain_text("驗收：本機消息")
+    page.locator("#catalysts .catalyst-entry > summary").click()
+    initial_quote_calls = calls.count("/api/quotes")
+    expect(page.locator("#priceEmailStatus")).to_have_text("SMTP setup needed")
+    mover = page.locator("#moversBody .mover-line").filter(has=page.locator("[data-symbol=NVDA]"))
+    expect(mover.locator(".latest-price")).to_have_text("US$150.00")
+    expect(mover).to_contain_text("+6.00%")
+    expect(page.locator("#heatmapBody [data-symbol='VFV.TO'] .latest-price")).to_have_text("C$145.25")
+    expect(page.locator("#heatmapBody [data-symbol='^VIX']")).to_contain_text("25.00")
+    expect(page.locator("#heatmapBody [data-symbol='^VIX']")).to_contain_text("N/A")
+    expect(page.locator("#heatmapBody [data-symbol=CEV] .latest-price")).to_have_text("—")
     start = perf_counter()
     browser_perf = page.evaluate("""() => {
       const start = performance.now();
@@ -135,7 +232,7 @@ def fixture_test(browser, base):
     page.locator("#headers [data-sort=latestPrice]").click()
     assert page.locator("#rows tr").first.locator("td").nth(1).inner_text() != "—"
     assert page.locator("#rows tr").last.locator("td").nth(1).inner_text() == "—"
-    assert calls.count("/api/quotes") == 1
+    assert calls.count("/api/quotes") == initial_quote_calls
     page.locator("#order").click()
     expect(page.locator("#rows tr").first).to_contain_text("^VIX")
     before, after = page.evaluate("""() => {
@@ -147,8 +244,43 @@ def fixture_test(browser, base):
     }""")
     assert before > 0 and before == after
     page.locator("#groupFilter").select_option("semiconductors")
-    expect(page.locator("#rows tr")).to_have_count(14)
+    expect(page.locator("#rows tr")).to_have_count(20)
     page.locator("#groupFilter").select_option("all")
+    expect(page.locator("#sectorChips [data-sector=all]")).to_have_attribute("aria-pressed", "true")
+    page.locator("#sectorChips [data-sector=semiconductors]").click()
+    expect(page.locator("#rows tr")).to_have_count(20)
+    page.locator("#sectorChips [data-sector=infrastructure]").click()
+    expect(page.locator("#sectorFilterSummary")).to_contain_text("2 個已選")
+    expect(page.locator("#rows tr")).to_have_count(29)
+    page.reload()
+    expect(page.locator("#sectorChips [data-sector=semiconductors]")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#sectorChips [data-sector=infrastructure]")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#rows tr")).to_have_count(29)
+    page.locator("#sectorChips [data-sector=all]").click()
+    page.locator("#sectorChips [data-sector=ungrouped]").click()
+    expect(page.locator("#rows tr")).to_have_count(0)
+    page.locator("#sectorChips [data-sector=all]").click()
+    page.locator("#sectorChips [data-sector=semiconductors]").click()
+    page.locator("#search").fill("NVDA")
+    page.locator("#headers [data-sort=latestPct]").click()
+    page.locator("#viewName").fill("AI leaders")
+    page.locator("#saveView").click()
+    expect(page.locator("#viewStatus")).to_contain_text("已儲存：AI leaders")
+    page.locator("#sectorChips [data-sector=all]").click()
+    page.locator("#search").fill("")
+    page.locator("#savedView").select_option(label="AI leaders")
+    expect(page.locator("#search")).to_have_value("NVDA")
+    expect(page.locator("#sectorChips [data-sector=semiconductors]")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#rows tr")).to_have_count(2)
+    expect(page.locator("#headers th").filter(has=page.locator("[data-sort=latestPct]"))).to_have_attribute("aria-sort", "descending")
+    page.locator("#manageGroups").click()
+    expect(page.locator("#settingsTitle")).to_have_text("板塊與主題分類")
+    autonomy_group = page.locator("#settingsBody [data-group-name=autonomy]")
+    expect(autonomy_group).to_be_attached()
+    autonomy_group.locator("xpath=ancestor::details").locator("summary").click()
+    expect(autonomy_group).to_be_visible()
+    expect(autonomy_group).to_have_value("Robotics, EV & Autonomy")
+    page.locator("#doneSettings").click()
     quotes_before = calls.count("/api/quotes")
     page.locator("#heatmap [data-symbol=NVDA]").click()
     expect(page.locator("#drawer")).to_be_visible()
@@ -224,9 +356,71 @@ def fixture_test(browser, base):
     page.locator("#search").fill("TEST23")
     expect(page.locator("#rows tr")).to_have_count(1)
     assert len(verify_download(page, 109)["quotes"]) == 109
+    page.set_viewport_size({"width":390,"height":844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Page overflow at 390px"
+    expect(page.locator(".saved-view-bar")).to_be_visible()
+    expect(page.locator(".group-strength")).to_be_visible()
     assert not errors, errors
     context.close()
     print("Fixture browser checks passed (sorts, filters, chart, drawer, settings, download, CSV and cap).")
+
+
+def catalyst_card_test(browser, base, shots=None):
+    clock = datetime.fromisoformat(MOD_OVERNIGHT)
+    overrides = {"MOD": mod_overnight_fixture()}
+
+    def check_mod_card(card):
+        news = card.locator(".security-catalyst-news")
+        expect(news).to_contain_text("150 億美元")
+        expect(news).to_contain_text("媒體報導 · 未確認")
+        expect(news).not_to_contain_text("+55.41%")
+        followup = card.locator(".security-catalyst-followup")
+        expect(followup).to_contain_text("下一步觀察")
+        expect(followup).to_contain_text("日期未定")
+        expect(followup).to_contain_text(re.compile("協議|正式公告"))
+        move = card.locator(".security-catalyst-move")
+        expect(move).to_contain_text("+55.41%")
+        expect(move).to_contain_text("DELAYED")
+
+    desktop = browser.new_page(viewport={"width": 1440, "height": 900})
+    desktop.clock.install(time=clock)
+    offline_routes(desktop, quote_overrides=overrides, fetched_at=MOD_OVERNIGHT)
+    ready(desktop, base, 90)
+    desktop.locator("#search").fill("MOD")
+    desktop.locator("#rows .symbol-button[data-symbol=MOD]").hover()
+    popover = desktop.locator("#securityPopover")
+    expect(popover).to_be_visible()
+    check_mod_card(popover)
+    if shots:
+        popover.screenshot(path=shots / "v3-mod-followup.png", animations="disabled")
+        desktop.locator("#catalysts").screenshot(path=shots / "v3-catalyst-radar.png", animations="disabled")
+    desktop.close()
+
+    touch = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    mobile = touch.new_page()
+    mobile.clock.install(time=clock)
+    offline_routes(mobile, quote_overrides=overrides, fetched_at=MOD_OVERNIGHT)
+    ready(mobile, base, 90)
+    mobile.locator("#catalystDirection").select_option("downside")
+    expect(mobile.locator("#catalystBody .catalyst-column").last).to_contain_text("QNT")
+    expect(mobile.locator("#catalystBody .catalyst-column").last).to_contain_text("條件式")
+    mobile.locator("#catalystDirection").select_option("upside")
+    expect(mobile.locator("#catalystBody .catalyst-column").last).to_contain_text("CBRS")
+    mobile.locator("#search").fill("MOD")
+    mobile.locator("#rows .symbol-button[data-symbol=MOD]").tap()
+    profile = mobile.locator("#drawer .security-profile")
+    expect(profile).to_contain_text("Modine Manufacturing")
+    check_mod_card(profile)
+    source = profile.locator(".security-catalyst-news a").filter(has_text="Bloomberg News")
+    expect(source).to_have_attribute("href", re.compile(r"^https://news\.bloomberglaw\.com/"))
+    expect(profile.locator(".security-catalyst-followup a")).to_have_attribute(
+        "href", re.compile(r"^https://investors\.modexussolutions\.com/")
+    )
+    expect(mobile.locator("#securityPopover")).to_be_hidden()
+    if shots:
+        mobile.locator("#drawer").screenshot(path=shots / "v3-mobile-catalysts.png", animations="disabled")
+    touch.close()
+    print("MOD catalyst context, pending follow-up and delayed move checks passed on hover and 390 px touch.")
 
 
 def live_test(browser, base, shots):
@@ -267,14 +461,17 @@ def live_test(browser, base, shots):
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--base", default="http://127.0.0.1:8787/")
+    args.add_argument("--channel", default="msedge", choices=("msedge", "chrome"),
+                      help="Installed Chromium browser channel used by Playwright.")
     args.add_argument("--live", action="store_true")
     args.add_argument("--screenshots", type=Path)
     args = args.parse_args()
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="msedge", headless=True)
-        fixture_test(browser, args.base)
+        browser = playwright.chromium.launch(channel=args.channel, headless=True)
+        fixture_test(browser, args.base, args.screenshots)
+        catalyst_card_test(browser, args.base, args.screenshots)
         if args.live:
             live_test(browser, args.base, args.screenshots)
         browser.close()

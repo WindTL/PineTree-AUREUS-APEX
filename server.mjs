@@ -9,9 +9,13 @@ import {YahooProvider} from './lib/yahoo-provider.mjs';
 import {createNightStream} from './night-stream.mjs';
 import {buildMarketSnapshot,snapshotFilename} from './lib/market-snapshot.mjs';
 import {terminalSymbols} from './lib/terminal-session.mjs';
+import {createAlertMailer,smtpSettings} from './lib/alert-mail.mjs';
+import {createPriceAlertMonitor,priceAlertDirectory} from './lib/price-alerts.mjs';
+import {SecCatalystFeed} from './lib/sec-catalyst-feed.mjs';
 
 const VERSION='3.0.0',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
 const yahoo=new YahooProvider(),alpaca=new AlpacaProvider(),cache=new Map(),detailCache=new Map(),jobs=new Map(),chartAttempts=new Map();
+const secCatalysts=new SecCatalystFeed({userAgent:process.env.AUREUS_SEC_USER_AGENT});
 let refreshQueue=Promise.resolve(),chartPauseUntil=0;
 function queuedRefresh(symbols){const task=refreshQueue.then(()=>refreshQuotes(symbols));refreshQueue=task.catch(()=>{});return task;}
 const usProfile=marketProfile({symbol:'AAPL',quoteType:'EQUITY',market:'us_market',exchange:'NMS',currency:'USD'});
@@ -22,7 +26,8 @@ const dashboardScript=html.toString().replace(/\r\n?/g,'\n').match(/<script type
 const scriptHash=createHash('sha256').update(dashboardScript).digest('base64');
 const assets=new Map(await Promise.all([
  '/web/terminal.css','/web/apex.svg','/web/terminal.mjs','/web/terminal-settings.mjs','/web/market-memory.mjs',
- '/lib/market-time.mjs','/lib/market-snapshot.mjs','/lib/market-intelligence.mjs','/lib/terminal-session.mjs','/lib/terminal-alerts.mjs'
+ '/lib/market-time.mjs','/lib/market-snapshot.mjs','/lib/market-intelligence.mjs','/lib/terminal-session.mjs','/lib/terminal-alerts.mjs','/lib/security-profiles.mjs',
+ '/lib/market-catalysts.mjs','/lib/catalyst-bulletin.mjs'
 ].map(async path=>[path,await readFile(new URL('.'+path,import.meta.url))])));
 const number=n=>typeof n==='number'&&Number.isFinite(n);
 const iso=t=>{if(t==null)return null;const d=new Date(typeof t==='number'&&t<1e12?t*1000:t);return Number.isFinite(+d)?d.toISOString():null;};
@@ -79,7 +84,7 @@ async function refreshQuotes(symbols){
  if(cache.size>300)for(const [symbol] of [...cache].sort((a,b)=>a[1].fetchedAt-b[1].fetchedAt).slice(0,cache.size-300))cache.delete(symbol);
  const rows=Object.values(quotes),latest=rows.filter(q=>q.latest),current=rows.filter(q=>q.latest&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus));
  const health=yahoo.status();
- return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean).map(safeWarning))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},provider:{status:health.status,paused:Boolean(health.pauseUntil),chartPaused:Date.now()<chartPauseUntil,averageResponseTimeMs:health.averageResponseTimeMs},stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
+ return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean).map(safeWarning))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},provider:{status:health.status,paused:Boolean(health.pauseUntil),chartPaused:Date.now()<chartPauseUntil,averageResponseTimeMs:health.averageResponseTimeMs},priceAlerts:priceAlerts.status(),stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
 }
 
 function chartSeries(result){
@@ -151,6 +156,20 @@ function csv(value){
 
 function sendJson(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value,null,status>=400?0:2));}
 
+let mailer, unavailableState;
+try {
+ const smtp=smtpSettings(process.env);
+ if(smtp)mailer=await createAlertMailer(smtp);
+} catch {
+ unavailableState='MAIL_CONFIG_INVALID';
+}
+const priceAlerts=createPriceAlertMonitor({
+ directory:priceAlertDirectory(),
+ getQuotes:list=>once('/api/quotes:'+list.join(','),()=>queuedRefresh(list)),
+ send:mailer?.send,
+ unavailableState
+});
+
 const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.method!=='GET'||!req.headers.host||![`${host}:${port}`,`localhost:${port}`].includes(req.headers.host)){res.writeHead(403);return res.end('Forbidden');}
@@ -166,6 +185,11 @@ const server=createServer(async(req,res)=>{
   return res.end(assets.get(u.pathname));
  }
  if(u.pathname==='/api/health')return sendJson(res,200,{status:'ok',version:VERSION,providers:{yahoo:yahoo.status(),alpaca:alpaca.status()},cacheEntries:cache.size});
+ if(u.pathname==='/api/catalysts'){
+  const result=await secCatalysts.read(symbolsFrom(u));
+  return sendJson(res,200,result);
+ }
+ if(u.pathname==='/api/price-alerts/status')return sendJson(res,200,priceAlerts.status());
  const allowed=['/api/quotes','/api/details','/api/history','/api/diagnostics','/api/diagnostics.csv','/api/export/market-prices.json'];if(!allowed.includes(u.pathname)){res.writeHead(404);return res.end('Not found');}
  let symbols=symbolsFrom(u);if(!symbols.length)return sendJson(res,400,{error:'No valid symbols'});
  if (u.searchParams.get('references')==='1' && ['/api/quotes','/api/export/market-prices.json'].includes(u.pathname)) symbols=terminalSymbols(symbols);
@@ -190,4 +214,8 @@ const server=createServer(async(req,res)=>{
  }catch(error){return sendJson(res,502,{error:'Quote service unavailable',detail:safeWarning(error.message).slice(0,180)});}
 });
 
-server.listen(port,host,()=>console.log(`AUREUS APEX v${VERSION}: http://${host}:${port}`));
+server.once('close',()=>priceAlerts.stop());
+server.listen(port,host,()=>{
+ console.log(`AUREUS APEX v${VERSION}: http://${host}:${port}`);
+ priceAlerts.start();
+});
