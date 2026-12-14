@@ -102,7 +102,7 @@ The v3.0 candidate release decision is recorded separately from historical v2.0 
 
 ## One-click export for AUREUS APEX V10.1
 
-Click **Download AUREUS V10.1** next to Refresh. The download shares the in-flight refresh or invokes the normal cached refresh path, then uses the same schema builder as the server endpoint. It includes up to 100 watchlist symbols in original order plus up to nine supplemental references. Filters, sort order, and hidden columns have no effect on export scope. Unknown prices remain null. The filename is `AUREUS_APEX_Market_Prices_YYYY-MM-DD_HHMMSS_ET.json`.
+Click **Download AUREUS V10.1** next to Refresh. The download shares the in-flight refresh or invokes the normal cached refresh path, then uses the same schema builder as the server endpoint. It includes up to 100 watchlist symbols in original order plus supplemental market references, including `TEC.TO`. Filters, sort order, and hidden columns have no effect on export scope. Unknown prices remain null. The filename is `AUREUS_APEX_Market_Prices_YYYY-MM-DD_HHMMSS_ET.json`.
 
 Schema `aureus_apex_market_snapshot` version `1.0` preserves the existing quote, session, timestamp, baseline, validation, FX, provenance, and coverage fields. The optional `intelligence` object contains rule-derived information and readiness. You can download `READY WITH WARNINGS` and `INCOMPLETE` snapshots. Upload the JSON to the research project with the Holdings Report CSV and Activities Export CSV. Holdings, activities, broker credentials, and order details stay outside the dashboard.
 

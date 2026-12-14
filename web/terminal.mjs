@@ -28,7 +28,7 @@ const options = (entries,value) => entries.map(([key,label])=>'<option value="'+
 const empty = label => '<p class="empty">'+esc(label)+'</p>';
 const symbolButton = (symbol,label=symbol) => '<button class="symbol-button" data-symbol="'+esc(symbol)+'">'+esc(label)+'</button>';
 const formatMove = n => '<span class="number '+color(n)+'">'+percent(n)+'</span>';
-const CARD_NAMES = {'^GSPC':'S&P 500','^IXIC':'Nasdaq Composite','^VIX':'VIX','^VXN':'VXN','VOO':'VOO','NVDA':'NVDA','USDCAD=X':'USD/CAD','BTC-USD':'Bitcoin'};
+const CARD_NAMES = {'^GSPC':'S&P 500','^IXIC':'Nasdaq Composite','^VIX':'VIX','^VXN':'VXN','VOO':'VOO','TEC.TO':'TEC.TO','NVDA':'NVDA','USDCAD=X':'USD/CAD','BTC-USD':'Bitcoin'};
 const LABELS = {up:'Large gain %',down:'Large loss %',extended:'Extended move %',high:'Near 52W high %',low:'Near 52W low %',
   earnings:'Earnings lead days',dividends:'Dividend lead days',index:'Index move %',breadth:'Breadth spread pp',coverage:'Minimum coverage %',vix:'VIX warning threshold'};
 const GROUP_ZH = {funds:'核心指數與 ETF',semiconductors:'半導體與 AI 硬件',infrastructure:'AI 基建與電力',quantum:'量子計算',
@@ -108,12 +108,26 @@ function quoteFields(p, currency) {
   return esc(shown);
 }
 
-function chartMarkup(chart) {
+function chartMarkup(chart,{compact=false,weekly=false,quote}={}) {
   const points = chart?.points;
-  if (!Array.isArray(points) || points.length<2 || !points.every(x=>number(x) && x>0)) return empty('Chart unavailable for this range.');
+  if (!Array.isArray(points) || points.length<2 || !points.every(x=>number(x) && x>0)) {
+    return empty(weekly?'N/A · 可用的週線資料不足。':'Chart unavailable for this range.');
+  }
   const min=Math.min(...points),max=Math.max(...points);
   const line=points.map((p,i)=>(8+344*i/(points.length-1)).toFixed(2)+','+(max===min?72:132-116*(p-min)/(max-min)).toFixed(2)).join(' ');
-  return '<svg class="drawer-chart '+color(chart.trend)+'" viewBox="0 0 360 148" preserveAspectRatio="none" role="img" aria-label="Observed provider chart closes"><path d="M8 16H352 M8 74H352 M8 132H352" stroke="var(--line)" stroke-dasharray="4 4"/><polyline fill="none" stroke="currentColor" stroke-width="1.8" points="'+line+'"/></svg>'+
+  const trend=weekly?(points.at(-1)/points[0]-1)*100:chart.trend;
+  const graphic='<svg class="'+(compact?'security-trend-chart':'drawer-chart')+' '+color(trend)+
+    '" viewBox="0 0 360 148" preserveAspectRatio="none" role="img" aria-label="'+
+    (weekly?'供應商週線價格走勢':'Observed provider chart closes')+
+    '"><path d="M8 16H352 M8 74H352 M8 132H352" stroke="var(--line)" stroke-dasharray="4 4"/><polyline fill="none" stroke="currentColor" stroke-width="1.8" vector-effect="non-scaling-stroke" points="'+line+'"/></svg>';
+  if (weekly) {
+    const endpoint=(date,value)=>'<span><small>'+esc(dateKey(date || '',quote?.profile?.zone) || '日期 N/A')+
+      '</small><b>'+esc(price(value,quote?.currency))+'</b></span>';
+    return graphic+'<div class="security-trend-values" role="group" aria-label="首末週線日期及價格">'+endpoint(chart.start,points[0])+
+      '<span><small>期間漲跌'+(chart.currency?' · '+esc(chart.currency):'')+'</small><b class="'+color(trend)+'">'+percent(trend)+'</b></span>'+
+      endpoint(chart.end,points.at(-1))+'</div>'+(compact?'':'<p class="micro">每週收盤 · 本週可能尚未收盤</p>');
+  }
+  return graphic+
     '<p class="micro">'+esc(time(chart.start))+' → '+esc(time(chart.end))+' · Provider bar closes · '+percent(chart.trend)+'</p>';
 }
 
@@ -172,6 +186,9 @@ export function createTerminal(bridge) {
     return '<header class="security-popover-head"><div><span class="security-symbol">'+esc(symbol)+'</span><small>'+esc(profile.type)+
       (profile.alias?' · 參考標的 '+esc(profile.canonical):'')+'</small><h3>'+esc(profile.name)+'</h3></div>'+
       '<span class="leadership-badge '+profile.leadership.toLowerCase()+'">'+esc(leadership)+'</span></header>'+
+      (drawer?'':'<section class="security-trend"><h4>5 年價格走勢 <small>每週收盤 · 本週可能尚未收盤</small></h4>'+
+        '<div class="security-trend-data" role="status">'+
+        empty(settings.power?'省電模式 · 點擊代號，在歷史行情選擇 5 年。':'讀取歷史行情…')+'</div></section>')+
       well('基本資料',profile.business)+profileCatalysts(symbol,drawer)+'<div class="security-columns">'+well('護城河',profile.moat)+well('獨特優勢',profile.edge)+'</div>'+
       well('板塊地位 · 本地研究判斷',profile.leaderReason+(scopes?' · '+scopes:''))+
       '<section class="security-risk '+riskClass+'"><div class="security-risk-head"><span>風險指數 <small>本地觀察分</small></span><strong>'+riskSummary+'</strong></div>'+
@@ -190,6 +207,18 @@ export function createTerminal(bridge) {
     popover.scrollTop=0;
     anchor.setAttribute('aria-describedby','securityPopover');
     positionSecurityPopover(anchor);
+    if (!settings.power) loadSecurityTrend(symbol,anchor,popover);
+  }
+
+  async function loadSecurityTrend(symbol,anchor,popover) {
+    const trend=popover.querySelector('.security-trend-data');
+    const current=()=>profileAnchor===anchor && anchor.isConnected && trend.isConnected && !popover.hidden;
+    try {
+      const chart=await bridge.chart(symbol,'5Y',current);
+      if (current()) trend.innerHTML=chartMarkup(chart,{compact:true,weekly:true,quote:quotes[symbol]});
+    } catch {
+      if (current()) trend.innerHTML=empty('N/A · 歷史行情暫時無法取得。');
+    }
   }
 
   function well(label,value) {
@@ -307,6 +336,7 @@ export function createTerminal(bridge) {
     if (derive) updateModel(observed);
     else if (table) bridge.render();
     if (!written) $('settingsStatus').textContent='Browser storage unavailable. Settings apply to this tab.';
+    return written;
   }
 
   function syncControls() {
@@ -480,8 +510,9 @@ export function createTerminal(bridge) {
       const status=freshness(q,last,now), rawChange=quoteChange(last);
       const shown=reciprocal?1/last.price:last?.price;
       const change=reciprocal?(rawChange===null||rawChange<=-100?null:(1/(1+rawChange/100)-1)*100):rawChange;
+      const priceLabel=(last?.currency==='CAD' && q?.currency!=='FX'?'C$':'')+price(shown,q?.currency);
       return '<button class="card" data-symbol="'+esc(actual)+'"><span>'+esc(CARD_NAMES[symbol])+'</span><strong>'+
-        price(shown,q?.currency)+'</strong>'+formatMove(change)+
+        priceLabel+'</strong>'+formatMove(change)+
         '<small>'+esc(last?status+' · '+last.session.replaceAll('_',' '):status)+'</small><small>'+esc(time(last?.quoteTimestamp))+'</small>'+
         (reciprocal?'<small>Reciprocal of CAD/USD</small>':'')+
         (symbol==='^VIX'?'<span class="risk" title="VIX '+esc(r.label)+'"><meter min="0" max="45" low="15" high="25" optimum="10" value="'+(r.value ?? 0)+'" aria-label="VIX risk gauge"'+(r.value===null?' hidden':'')+'></meter><span class="'+(r.alert?'warn':'muted')+'">'+esc(r.label)+'</span></span>':'')+'</button>';
@@ -624,6 +655,7 @@ export function createTerminal(bridge) {
       secInFlight=false;
       updateCatalysts();
       if (visible('catalysts')) renderCatalysts();
+      bridge.renderPullbacks();
     }
   }
 
@@ -844,8 +876,9 @@ export function createTerminal(bridge) {
       '</section><section class="drawer-sect"><h3>Price range</h3><p>Day '+range(q?.dayLow,q?.dayHigh)+'</p>'+bounds(q?.dayLow,q?.dayHigh)+
       '<p>52 weeks '+range(q?.weekLow,q?.weekHigh)+' · Verified distance high '+percent(item?.distance?.high)+' / low '+percent(item?.distance?.low)+'</p>'+
       bounds(q?.weekLow,q?.weekHigh)+'</section><section class="drawer-sect"><h3>History</h3><div class="module-controls">'+
-      ['1D','5D','1M','3M','6M','1Y'].map(r=>'<button class="tiny" data-chart="'+r+'" aria-pressed="'+(r===chartRange)+'">'+r+'</button>').join('')+'</div><div id="drawerChart">'+
-      (chartLoading?empty('Loading chart…'):chartError?empty(chartError):chartMarkup(drawerChart))+'</div></section>'+
+      Object.entries({'1D':'1D','5D':'5D','1M':'1M','3M':'3M','6M':'6M','1Y':'52 週','5Y':'5 年'}).map(([r,label])=>
+        '<button class="tiny" data-chart="'+r+'" aria-pressed="'+(r===chartRange)+'">'+label+'</button>').join('')+'</div><div id="drawerChart">'+
+      (chartLoading?empty('Loading chart…'):chartError?empty(chartError):chartMarkup(drawerChart,{weekly:chartRange==='5Y',quote:q}))+'</div></section>'+
       '<section class="drawer-sect"><h3>Events &amp; data</h3>'+(item?.events.map(x=>'<p>'+eventMarkup(x)+'</p>').join('') || '<p>Upcoming events N/A</p>')+
       '<p id="drawerDistribution">Last historical distribution '+price(d?.divShare,q?.currency)+' · Ex-date '+esc(time(d?.divExDate))+'</p>'+
       '<p>Annual dividend rate '+(number(q?.annualDividendRate)?price(q.annualDividendRate,q.currency):'N/A')+'</p>'+
@@ -864,7 +897,7 @@ export function createTerminal(bridge) {
     renderDrawer();
     try {
       drawerChart=null;
-      const chart=await bridge.chart(symbol,range);
+      const chart=await bridge.chart(symbol,range,()=>token===chartToken && $('drawer').open);
       if (token===chartToken) drawerChart=chart;
     } catch(error) {
       if (token===chartToken) chartError=error.message;
@@ -872,7 +905,7 @@ export function createTerminal(bridge) {
       if (token===chartToken && $('drawer').open) {
         chartLoading=false;
         const target=$('drawerChart');
-        target.innerHTML=chartError?empty(chartError):chartMarkup(drawerChart);
+        target.innerHTML=chartError?empty(chartError):chartMarkup(drawerChart,{weekly:range==='5Y',quote:quotes[symbol]});
         if (range==='1D' && drawerSymbol) {
           const current=bridge.details(drawerSymbol);
           const historic=$('drawerDistribution');
@@ -1081,7 +1114,8 @@ export function createTerminal(bridge) {
         save({layouts:{...settings.layouts,[settings.mode]:LAYOUTS[settings.mode]},collapsed:[],focus:false},{layout:true});
         renderWidgets();
       } else if (cmd==='restore-settings') {
-        save({...normalizeSettings(),events:settings.events,ranges:settings.ranges,catalystNotes:settings.catalystNotes},{derive:true,layout:true});
+        save({...normalizeSettings(),events:settings.events,ranges:settings.ranges,catalystNotes:settings.catalystNotes,
+          pullbackReviews:settings.pullbackReviews},{derive:true,layout:true});
         syncControls(); bridge.schedule();
       } else if (cmd==='export-settings') return saveDownload(settings,'AUREUS_APEX_Settings.json');
       else if (cmd==='event-template') {
@@ -1092,6 +1126,7 @@ export function createTerminal(bridge) {
         if (cmd==='export-memory') return saveDownload(await exportMemory(db),'AUREUS_APEX_Market_History.json');
         if (!confirm('Clear local observations, alerts and export history?')) return;
         memoryEpoch++;
+        bridge.clearPullbackHistory();
         await persistQueue;
         await clearMemory(db);
         samples={}; alertRecords={}; previousExport=null; previousState=null;
@@ -1216,8 +1251,21 @@ export function createTerminal(bridge) {
   applyAppearance(); syncControls(); applyLayout(); updateClock();
   setInterval(()=>{if (!document.hidden) updateClock();},1000);
   return {updateMarket, extendExport, rememberExport, syncControls, hideSecurityPopover, settings:()=>settings, item:s=>items[s], readiness:()=>readiness,
-    filter:s=>s.includes(settings.search.toUpperCase()) && (!settings.activeGroups.length || settings.activeGroups.some(id=>id==='ungrouped'
+    filter:(s,{ignoreQuick=false}={})=>s.includes(settings.search.toUpperCase()) && (!settings.activeGroups.length || settings.activeGroups.some(id=>id==='ungrouped'
       ? !items[s]?.tags.length:items[s]?.tags.some(g=>g.id===id)))
-      && (!model || matches(items[s] || {},settings.quick,model)),
+      && (ignoreQuick || !model || matches(items[s] || {},settings.quick,model)),
+    materialUpdate:s=>radar?.bySymbol[s]?.recent.find(row=>row.material && row.status==='confirmed'),
+    savePullbackReview:(symbol,review)=>save({pullbackReviews:{...settings.pullbackReviews,[symbol]:review}}),
+    saveAutoPullbacks:value=>save({autoPullbacks:value}),
+    readPullbackHistory:async()=>{const db=await memory;return db?readState(db,'pullback-history-v1'):null;},
+    savePullbackHistory:value=>{
+      // Order cache writes with the other browser history operations.
+      const epoch=memoryEpoch;
+      persistQueue=persistQueue.catch(()=>{}).then(async()=>{
+        const db=await memory;
+        if (db && epoch===memoryEpoch) await writeState(db,'pullback-history-v1',value);
+      });
+      return persistQueue;
+    },
     saveInterval:value=>save({interval:value},{table:false}), openDrawer, renderWidgets};
 }

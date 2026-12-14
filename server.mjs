@@ -12,6 +12,7 @@ import {terminalSymbols} from './lib/terminal-session.mjs';
 import {createAlertMailer,smtpSettings} from './lib/alert-mail.mjs';
 import {createPriceAlertMonitor,priceAlertDirectory} from './lib/price-alerts.mjs';
 import {SecCatalystFeed} from './lib/sec-catalyst-feed.mjs';
+import {closedDailyHistory} from './lib/watchlist-pullbacks.mjs';
 
 const VERSION='3.0.0',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
 const yahoo=new YahooProvider(),alpaca=new AlpacaProvider(),cache=new Map(),detailCache=new Map(),jobs=new Map(),chartAttempts=new Map();
@@ -27,7 +28,7 @@ const scriptHash=createHash('sha256').update(dashboardScript).digest('base64');
 const assets=new Map(await Promise.all([
  '/web/terminal.css','/web/apex.svg','/web/terminal.mjs','/web/terminal-settings.mjs','/web/market-memory.mjs',
  '/lib/market-time.mjs','/lib/market-snapshot.mjs','/lib/market-intelligence.mjs','/lib/terminal-session.mjs','/lib/terminal-alerts.mjs','/lib/security-profiles.mjs',
- '/lib/market-catalysts.mjs','/lib/catalyst-bulletin.mjs'
+ '/lib/market-catalysts.mjs','/lib/catalyst-bulletin.mjs','/lib/watchlist-pullbacks.mjs','/web/watchlist-pullbacks.mjs'
 ].map(async path=>[path,await readFile(new URL('.'+path,import.meta.url))])));
 const number=n=>typeof n==='number'&&Number.isFinite(n);
 const iso=t=>{if(t==null)return null;const d=new Date(typeof t==='number'&&t<1e12?t*1000:t);return Number.isFinite(+d)?d.toISOString():null;};
@@ -111,28 +112,40 @@ async function getDetail(symbol){
 
 async function getDetails(symbols){const details={};for(let i=0;i<symbols.length;i+=2)await Promise.all(symbols.slice(i,i+2).map(async s=>{details[s]=await once('detail:'+s,()=>getDetail(s));}));return {details};}
 
-const chartRanges = {'5D':[7,'30m'],'1M':[31,'1d'],'3M':[93,'1d'],'6M':[186,'1d'],'1Y':[366,'1d']};
+const chartRanges = {'5D':[7,'30m'],'1M':[31,'1d'],'3M':[93,'1d'],'6M':[186,'1d'],'1Y':[366,'1d'],'5Y':[null,'1wk']};
 const historyCache = new Map();
 let historyBusy = false;
 async function getHistory(symbol, range) {
  const key = symbol+':'+range, now = Date.now(), cached = historyCache.get(key);
  if(cached && now-cached.time < 300000) return cached.chart;
- if(historyBusy || !yahoo.available(now) || now < chartPauseUntil) throw Error('Chart service busy or paused. Retry later.');
+ if(!yahoo.available(now) || now < chartPauseUntil) throw Error('Chart service paused. Retry later.');
+ if(historyBusy) throw Error('Chart service busy. Retry later.');
  historyBusy = true;
  try {
   const [days,interval] = chartRanges[range];
-  const value = await yahoo.chart(symbol,{period1:new Date(now-days*86400000),interval,includePrePost:false});
+  const period1 = new Date(now);
+  if (range==='5Y') period1.setUTCFullYear(period1.getUTCFullYear()-5);
+  else period1.setTime(now-(days+(range==='1Y'?14:0))*86400000);
+  const value = await yahoo.chart(symbol,{period1,interval,includePrePost:false,
+   ...(range==='1Y'?{events:'split'}:{})});
   const quote = cache.get(symbol)?.quote?.latest;
   if(value.meta?.symbol && value.meta.symbol!==symbol || quote?.currency && value.meta?.currency && quote.currency!==value.meta.currency) throw Error('Chart identity mismatch.');
-  let rows = (value.quotes || []).map(q=>({time:iso(q.date),price:q.close}))
+  let rows = (value.quotes || []).map(q=>({time:iso(q.date),price:q.close,
+   low:number(q.low)&&q.low>0&&q.low<=q.close?q.low:null,high:number(q.high)&&q.high>=q.close?q.high:null}))
    .filter(q=>q.time && Date.parse(q.time)<=now && number(q.price) && q.price>0).sort((a,b)=>a.time.localeCompare(b.time));
   if(range==='5D') {
    const zone=cache.get(symbol)?.quote?.profile?.zone || 'America/New_York';
    const dates=[...new Set(rows.map(q=>dateKey(q.time,zone)))].slice(-5);
    rows=rows.filter(q=>dates.includes(dateKey(q.time,zone)));
   }
-  const chart = rows.length>=2 ? {points:rows.map(q=>q.price),start:rows[0].time,end:rows.at(-1).time,
-   trend:(rows.at(-1).price/rows[0].price-1)*100, currency:value.meta?.currency ?? null} : null;
+  const visible = range==='1Y' ? rows.filter(row=>Date.parse(row.time)>=now-days*86400000) : rows;
+  const chart = visible.length>=2 ? {points:visible.map(q=>q.price),start:visible[0].time,end:visible.at(-1).time,
+   trend:(visible.at(-1).price/visible[0].price-1)*100, currency:value.meta?.currency ?? null} : null;
+  if(chart && range==='1Y'){
+   const zone=cache.get(symbol)?.quote?.profile?.zone || marketProfile({...value.meta,symbol}).zone;
+   const splitTimes=Object.values(value.events?.splits || {}).map(split=>iso(split.date)).filter(Boolean);
+   Object.assign(chart,closedDailyHistory(rows,splitTimes,zone,now));
+  }
   historyCache.delete(key);
   historyCache.set(key,{time:now,chart});
   if(historyCache.size>120) historyCache.delete(historyCache.keys().next().value);
