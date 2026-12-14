@@ -3,7 +3,7 @@
 import argparse
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from time import perf_counter
 from urllib.parse import parse_qs, urlparse
@@ -62,10 +62,14 @@ def mod_overnight_fixture():
     )
 
 
-def offline_routes(page, *, quote_overrides=None, fetched_at="2026-12-03T19:30:00.000Z"):
+def offline_routes(page, *, quote_overrides=None, annual_charts=None, fetched_at="2026-12-03T19:30:00.000Z"):
     calls = []
     series = dict(points=[140, 145, 144, 150], trend=7.14,
                   start="2026-12-03T14:30:00.000Z", end="2026-12-03T19:25:00.000Z")
+    annual = dict(points=[100, 122, 80, 88], trend=-12,
+                  start="2025-12-04T14:30:00.000Z", end="2026-12-03T14:30:00.000Z", currency="USD")
+    five_year = dict(points=[100, 125, 95, 188], trend=88,
+                     start="2021-12-06T14:30:00.000Z", end="2026-11-30T14:30:00.000Z", currency="USD")
 
     def handle(route):
         url = urlparse(route.request.url)
@@ -84,7 +88,9 @@ def offline_routes(page, *, quote_overrides=None, fetched_at="2026-12-03T19:30:0
         elif url.path == "/api/details":
             result = {"details": {s: {"chart": series} for s in syms}}
         elif url.path == "/api/history":
-            result = {"chart": series}
+            annual_chart = annual_charts.get(syms[0],annual) if annual_charts else annual
+            chart_range = params.get("range",[""])[0]
+            result = {"chart": {"1Y":annual_chart,"5Y":five_year}.get(chart_range,series)}
         elif url.path == "/api/catalysts":
             result = {"status": "disabled", "events": []}
         else:
@@ -116,12 +122,16 @@ def verify_download(page, expected):
 
 def fixture_test(browser, base, shots=None):
     context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script("""if (!localStorage.getItem('apex-terminal-settings')) {
+        localStorage.setItem('apex-terminal-settings', JSON.stringify({version:1,autoPullbacks:false}));
+    }""")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.clock.install(time=datetime.fromisoformat(FIXED))
     calls = offline_routes(page)
     ready(page, base, 90)
+    assert "/api/history" not in calls
     expect(page.locator("#sectorFilterSummary")).to_have_text("分類覆蓋 90/90 · 未分類 0")
     expect(page.locator("#sectorChips [data-sector=semiconductors] small")).to_contain_text("· 20")
     expect(page.locator("#sectorChips [data-sector=ungrouped] small")).to_contain_text("· 0")
@@ -140,6 +150,14 @@ def fixture_test(browser, base, shots=None):
     assert mod.evaluate("(button) => button.matches(':hover')"), errors
     expect(card).to_be_visible()
     expect(card).to_contain_text("Modine Manufacturing")
+    trend = card.locator(".security-trend")
+    expect(trend.get_by_role("img", name="供應商週線價格走勢")).to_be_visible()
+    expect(trend).to_contain_text("5 年價格走勢")
+    expect(trend).to_contain_text("2021-12-06")
+    expect(trend).to_contain_text("2026-11-30")
+    expect(trend).to_contain_text("100.00")
+    expect(trend).to_contain_text("188.00")
+    expect(trend).to_contain_text("+88.00%")
     expect(card).to_contain_text("護城河")
     expect(card).to_contain_text("近期發生")
     expect(card).to_contain_text("即將發生")
@@ -155,12 +173,15 @@ def fixture_test(browser, base, shots=None):
     nvda_profile = page.locator("#rows .symbol-button[data-symbol=NVDA]")
     nvda_profile.hover()
     expect(card).to_contain_text("細分市場龍頭")
+    expect(trend.locator("svg")).to_be_visible()
     expect(card).to_be_visible()
     page.keyboard.press("Escape")
     expect(card).to_be_hidden()
     nvda_profile.focus()
     expect(card).to_be_visible()
     expect(nvda_profile).to_have_attribute("aria-describedby", "securityPopover")
+    expect(trend.locator("svg")).to_be_visible()
+    assert calls.count("/api/history") == 2
     page.keyboard.press("Escape")
     expect(card).to_be_hidden()
     mod.click()
@@ -286,9 +307,10 @@ def fixture_test(browser, base, shots=None):
     expect(page.locator("#drawer")).to_be_visible()
     expect(page.locator("#drawerTitle")).to_have_text("NVDA")
     expect(page.locator(".drawer-chart")).to_be_visible()
+    history_before = calls.count("/api/history")
     page.locator('[data-chart="1M"]').click()
     expect(page.locator(".drawer-chart")).to_be_visible()
-    assert "/api/details" in calls and "/api/history" in calls
+    assert "/api/details" in calls and calls.count("/api/history") == history_before + 1
     page.locator("#toggleCore").click()
     page.keyboard.press("Escape")
     expect(page.locator("#drawer")).to_be_hidden()
@@ -331,7 +353,8 @@ def fixture_test(browser, base, shots=None):
     expect(nvda_alert).to_contain_text("acknowledged")
     page.locator("#settingsOpen").click()
     page.locator("#settingImport").set_input_files({"name":"settings.json","mimeType":"application/json",
-        "buffer":json.dumps({"version":1,"theme":"platinum","groups":[{"id":"local","name":"<b>Safe label</b>","symbols":["NVDA"]}]}).encode()})
+        "buffer":json.dumps({"version":1,"theme":"platinum","autoPullbacks":False,
+                             "groups":[{"id":"local","name":"<b>Safe label</b>","symbols":["NVDA"]}]}).encode()})
     expect(page.locator("#settingsStatus")).to_contain_text("Import saved")
     expect(page.locator('#settingsBody [data-group-name="local"]')).to_have_value("<b>Safe label</b>")
     page.locator("#doneSettings").click()
@@ -421,10 +444,93 @@ def catalyst_card_test(browser, base, shots=None):
         "href", re.compile(r"^https://investors\.modexussolutions\.com/")
     )
     expect(mobile.locator("#securityPopover")).to_be_hidden()
+    mobile.get_by_role("button", name="52 週", exact=True).tap()
+    expect(mobile.locator("#drawerChart .drawer-chart")).to_be_visible()
+    expect(mobile.locator("#drawerChart")).to_contain_text("-12.00%")
+    mobile.get_by_role("button", name="5 年", exact=True).tap()
+    expect(mobile.locator("#drawerChart").get_by_role("img",name="供應商週線價格走勢")).to_be_visible()
+    expect(mobile.locator("#drawerChart")).to_contain_text("+88.00%")
     if shots:
         mobile.locator("#drawer").screenshot(path=shots / "v3-mobile-catalysts.png", animations="disabled")
     touch.close()
     print("MOD catalyst context, pending follow-up and delayed move checks passed on hover and 390 px touch.")
+
+
+def pullback_watchlist_test(browser, base):
+    context = browser.new_context(viewport={"width":1440,"height":900})
+    context.add_init_script("""if (!localStorage.getItem('apex-symbols-v11')) {
+        localStorage.setItem('apex-symbols-v11', JSON.stringify(['NVDA','DIS']));
+    }""")
+    page = context.new_page()
+    page.clock.install(time=datetime.fromisoformat(FIXED))
+    errors = []
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    def adjusted(symbol, price):
+        quote = fixture(symbol)
+        point = dict(quote["regular"],price=price,referencePrice=80,changePercent=(price/80-1)*100)
+        regular_range = dict(low=69 if symbol=="DIS" else 85,high=112 if symbol=="NVDA" else 81,currency="USD",
+                             tradingDate=point["tradingDate"],quoteTimestamp=point["quoteTimestamp"])
+        return dict(quote,latest=point,regular=point,regularRange=regular_range)
+    def annual(early_low):
+        daily = []
+        today = date.fromisoformat("2026-12-03")
+        for offset in range(378,0,-1):
+            day = (today-timedelta(days=offset)).isoformat()
+            close = 80 if day in ("2026-12-01","2026-12-02") else 100
+            daily.append(dict(date=day,close=close,low=early_low if day=="2026-02-03" else close,high=110))
+        return dict(currency="USD",daily=daily,splits=[])
+    calls = offline_routes(page,quote_overrides={"NVDA":adjusted("NVDA",88),"DIS":adjusted("DIS",72)},
+                           annual_charts={"NVDA":annual(50),"DIS":annual(70)})
+    ready(page,base,2)
+    panel=page.locator("#pullbackPanel")
+    expect(page.locator("#pullbackStatus")).to_contain_text("日線可比 2 檔")
+    expect(page.locator("#autoPullbacks")).to_be_checked()
+    expect(page.locator("#pullbackRows .pullback-row")).to_have_count(2)
+    assert calls.count("/api/history")==2
+    selector=page.locator("#pullbackFilter")
+    for signal,symbol in (("drop52","DIS"),("yearLow","DIS"),("yearHigh","NVDA")):
+        chip=page.locator(f"#pullbackSignals [data-signal={signal}]")
+        expect(chip.locator("strong")).to_have_text("1")
+        chip.click()
+        expect(panel.locator(".pullback-row")).to_have_count(1)
+        expect(panel.locator(f".pullback-row button[data-symbol={symbol}]")).to_be_visible()
+    selector.select_option("rebound")
+    expect(panel.locator(".pullback-row")).to_have_count(1)
+    nvda=panel.locator(".pullback-row").filter(has=page.locator("button[data-symbol=NVDA]"))
+    for expected in ("+10.00%", "-12.00%", "4.0 成", "跌前收盤 100.00 USD", "護城河 · 待覆核"):
+        expect(nvda).to_contain_text(expected)
+    for choice in ("low180","low52"):
+        selector.select_option(choice)
+        expect(panel.locator(".pullback-row")).to_have_count(1)
+        expect(panel.locator(".pullback-row button[data-symbol=DIS]")).to_be_visible()
+    selector.select_option("rebound")
+    nvda.get_by_role("button",name="編輯 NVDA 覆核").click()
+    review=page.locator("#pullbackReview")
+    review.locator("[name=date]").fill("2026-11-29")
+    review.locator("[name=moat]").select_option("stable")
+    review.locator("[name=low]").fill("85")
+    review.locator("[name=high]").fill("95")
+    review.locator("[name=source]").fill("https://example.com/filing")
+    review.locator("[name=note]").fill("測試的覆核依據")
+    review.get_by_role("button",name="儲存覆核").click()
+    expect(nvda).to_contain_text("待重估")
+    nvda.get_by_role("button",name="編輯 NVDA 覆核").click()
+    review.locator("[name=date]").fill("2026-12-03")
+    review.get_by_role("button",name="儲存覆核").click()
+    expect(nvda).to_contain_text("覆核區間內")
+    expect(nvda).to_contain_text("護城河 · 維持")
+    page.reload()
+    expect(page.locator("#status")).to_contain_text("Fetch ")
+    expect(page.locator("#pullbackStatus")).to_contain_text("日線可比 2 檔")
+    assert calls.count("/api/history")==2
+    selector.select_option("all")
+    expect(nvda).to_contain_text("測試的覆核依據")
+    page.set_viewport_size({"width":390,"height":844})
+    expect(nvda.get_by_role("button",name="編輯 NVDA 覆核")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors,errors
+    context.close()
+    print("Watchlist pullbacks, low filters, saved reviews, and 390 px layout passed.")
 
 
 def live_test(browser, base, shots):
@@ -476,6 +582,7 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(channel=args.channel, headless=True)
         fixture_test(browser, args.base, args.screenshots)
         catalyst_card_test(browser, args.base, args.screenshots)
+        pullback_watchlist_test(browser, args.base)
         if args.live:
             live_test(browser, args.base, args.screenshots)
         browser.close()

@@ -109,6 +109,34 @@
           <button id="openPaste">Import Yahoo quote</button>
           <select id="interval" aria-label="Auto refresh"><option value="60">Auto: 60s</option><option value="30">Auto: 30s</option><option value="120">Auto: 2 min</option><option value="0">Auto: off</option></select>
         </div>
+        <details id="pullbackPanel" class="pullback-panel" open>
+          <summary>急跌與年度新高低 <span id="pullbackSummary" class="micro"></span></summary>
+          <div id="pullbackSignals" class="pullback-signals" role="group" aria-label="切換自動掃描結果">
+            <button type="button" data-signal="drop52" aria-pressed="false">急跌至 52 週低點 <strong>—</strong></button>
+            <button type="button" data-signal="yearLow" aria-pressed="false">今年創新低 <strong>—</strong></button>
+            <button type="button" data-signal="yearHigh" aria-pressed="false">今年創新高 <strong>—</strong></button>
+          </div>
+          <div class="pullback-tools">
+            <button id="scanPullbacks" type="button" class="tiny">掃描目前搜尋／板塊</button>
+            <label class="checkline"><input id="autoPullbacks" type="checkbox" checked> 自動掃描</label>
+            <label for="pullbackFilter">顯示</label>
+            <select id="pullbackFilter">
+              <option value="records">三類訊號</option>
+              <option value="drop52">急跌至 52 週低點</option>
+              <option value="yearLow">今年創新低</option>
+              <option value="yearHigh">今年創新高</option>
+              <option value="focus">急跌或接近低點</option>
+              <option value="rebound">急跌後反彈</option>
+              <option value="drop">近期急跌</option>
+              <option value="low180">接近 180 日低點</option>
+              <option value="low52">接近 52 週低點</option>
+              <option value="all">全部（含缺值）</option>
+            </select>
+          </div>
+          <p id="pullbackCriteria" class="micro"></p>
+          <p id="pullbackStatus" class="micro" role="status"></p>
+          <div id="pullbackRows"></div>
+        </details>
         <section class="saved-view-bar" aria-labelledby="savedViewTitle">
           <strong id="savedViewTitle">自訂檢視 <small>Saved views</small></strong>
           <select id="savedView" aria-label="Saved filter view"><option value="">選擇已存檢視</option></select>
@@ -168,14 +196,30 @@
   <div class="dialog-body" id="settingsBody"></div>
   <div class="dialog-foot"><span id="settingsStatus" role="status"></span><button id="doneSettings" class="primary">Done</button></div>
 </dialog>
+<dialog id="pullbackReview" aria-labelledby="pullbackReviewTitle">
+  <div class="dialog-head"><h2 id="pullbackReviewTitle">護城河與估值覆核</h2><button id="closePullbackReview" aria-label="關閉覆核" type="button">×</button></div>
+  <div class="dialog-body">
+    <form id="pullbackReviewForm" class="pullback-form">
+      <label>覆核日期<input name="date" type="date" required></label>
+      <label>護城河變化<select name="moat"><option value="pending">未核實</option><option value="stable">維持</option><option value="improving">改善</option><option value="weakening">轉弱</option></select></label>
+      <label>估值區間下限<input name="low" type="number" min="0" step="any"></label>
+      <label>估值區間上限<input name="high" type="number" min="0" step="any"></label>
+      <label>區間幣別<input name="currency" maxlength="3" pattern="[A-Za-z]{3}"></label>
+      <label class="pullback-wide">資料來源<input name="source" type="url" maxlength="400" placeholder="https://…" required></label>
+      <label class="pullback-wide">覆核依據與估值假設<textarea name="note" maxlength="600" rows="3" required></textarea></label>
+      <div class="pullback-wide"><button class="primary" type="submit">儲存覆核</button> <span id="pullbackReviewStatus" class="micro" role="status"></span></div>
+    </form>
+  </div>
+</dialog>
 <script type="module">
 import {createTerminal, esc, EXTRA_COLUMNS, MAX_IMPORT_BYTES, saveDownload, terminalSymbols} from "./web/terminal.mjs";
 import {buildMarketSnapshot, snapshotFilename} from "./lib/market-snapshot.mjs";
+import {createPullbackPanel} from "./web/watchlist-pullbacks.mjs";
 
 const $=id=>document.getElementById(id), DEFAULT='^VIX ^VXN VOO VFV.TO TEC.TO CADUSD=X IONQ QNT QBTS RGTI QQQ SPMO XMTM.TO XEQT.TO ZMMK.TO SGOV CEG MRVL DIS TSLA VRT NVDA MU PLTR RY.TO COHR LITE FORM COST AAOI AMD BTC-USD RKLB SPCX AAPL AMD.TO AMKR AMZN AMZN.TO ASML ASML.TO AVAV AVGO AVGO.TO BABA CBRS CEV COO COST.TO CP CP.TO CRS DHR ENTG ETN GLW GOOG.TO GOOGL TSM ISRG ISRG.TO LIN LLY LLY.TO LUNR MMSI MOD MSFT WST MSFT.TO MU.TO NEM NVDA.TO NVT PLAB PLTR.TO PWR ROP SMH SPGI SPY SPYG SPYI STRL SYM TAO22974-USD TDG TDY TSLA.TO VRT.TO'.split(' ');
 const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}, write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const clean=s=>[...new Set(s.toUpperCase().split(/[\s,;]+/).filter(x=>/^[A-Z0-9^=.-]{1,20}$/.test(x)))].slice(0,100);
-let symbols=read('apex-symbols-v11',null),data={},pending=null,timer,generation=0,terminal;
+let symbols=read('apex-symbols-v11',null),data={},pending=null,timer,generation=0,terminal,pullbacks;
 if(Array.isArray(symbols))symbols=clean(symbols.filter(s=>typeof s==='string').join(' '));
 if(!Array.isArray(symbols)||!symbols.length){const old=read('apex-symbols',[]),legacy="^VIX ^VXN ^GSPC ^IXIC VOO VFV.TO TEC.TO CADUSD=X IONQ QNT QBTS RGTI QQQ SPMO XMTM.TO XEQT.TO ZMMK.TO SGOV NVDA TSM ASML VRT CEG GOOGL MSFT AMKR ETN LLY WST ISRG COO MMSI".split(" ");symbols=clean(DEFAULT.concat(Array.isArray(old)?old.filter(s=>typeof s==='string'&&!legacy.includes(s)):[]).join(' '));write('apex-symbols-v11',symbols);}
 let details={},detailBusy=false,savedSort=read('apex-sort-v20',{key:'watch',direction:1}),sortKey=savedSort.key||'watch',direction=savedSort.direction===-1?-1:1;
@@ -280,6 +324,7 @@ function render(){
   const restored=[...$('rows').querySelectorAll('['+focusAttribute+']')].find(el=>el.getAttribute(focusAttribute)===focusSymbol);
   restored?.focus({preventScroll:true});
  }
+ pullbacks?.render();
 }
 function syncPasteLink(){$('pasteYahoo').href='https://finance.yahoo.com/quote/'+encodeURIComponent($('pasteSymbol').value)+'/';}
 function parsePageQuote(text,tradeDate,now=Date.now()){
@@ -354,6 +399,7 @@ function refresh(){
   $('status').textContent='Fetch '+fmtTime(body.fetchedAt)+' ET · '+(c.returned??'?')+' valid latest / '+(c.requested??list.length)+' requested · '+(c.currentSession??'?')+' current'+(body.warning?' · '+body.warning:'');
   const shared={...body,responseMs:Date.now()-start};
   terminal.updateMarket(data,list,shared,{record:true});
+  pullbacks.onQuotes(body.provider);
   const r=terminal.readiness();
   if(!$('downloadAureus').disabled && r)$('exportStatus').textContent='V10.1 export · '+r.status+' · '+r.latest+'/'+r.requested+' latest · FX '+(r.usableFx?'available':'unverified');
   return {body:shared,list,g};
@@ -397,23 +443,41 @@ function setSymbols(next){
  terminal.updateMarket(data,symbols,null);refresh();
 }
 const detailRequests=new Map();
-async function loadDrawerChart(symbol,range){
- if(!apiBase())throw Error('Charts require the Windows local service.');
- if(range==='1D'&&details[symbol]?.chart&&Date.now()-(details[symbol].loadedAt||0)<300000)return details[symbol].chart;
- const key=symbol+':'+range;
- if(detailRequests.has(key))return detailRequests.get(key);
- const job=(async()=>{
-  if(range!=='1D'){
-   const u=quoteUrl('/api/history',[symbol]);u.searchParams.set('range',range);
-   return (await fetchJson(u,30000)).chart;
+const longHistoryCharts=new Map();
+let historyQueue=Promise.resolve();
+function loadHistoryChart(symbol,range,stillNeeded){
+ // The local history endpoint handles one upstream chart request at a time.
+ const request=historyQueue.then(async()=>{
+  if(!stillNeeded())return null;
+  const key=symbol+':'+range, cacheable=range==='1Y'||range==='5Y';
+  const cached=cacheable ? longHistoryCharts.get(key) : null;
+  if(cached && Date.now()-cached.loadedAt<300000)return cached.chart;
+  const url=quoteUrl('/api/history',[symbol]);
+  url.searchParams.set('range',range);
+  const {chart}=await fetchJson(url,30000);
+  if(cacheable){
+   longHistoryCharts.delete(key);
+   longHistoryCharts.set(key,{chart,loadedAt:Date.now()});
+   if(longHistoryCharts.size>120)longHistoryCharts.delete(longHistoryCharts.keys().next().value);
   }
+  return chart;
+ });
+ historyQueue=request.catch(()=>{});
+ return request;
+}
+async function loadDrawerChart(symbol,range,stillNeeded){
+ if(!apiBase())throw Error('Charts require the Windows local service.');
+ if(range!=='1D')return loadHistoryChart(symbol,range,stillNeeded);
+ if(details[symbol]?.chart&&Date.now()-(details[symbol].loadedAt||0)<300000)return details[symbol].chart;
+ if(detailRequests.has(symbol))return detailRequests.get(symbol);
+ const job=(async()=>{
   const body=await fetchJson(quoteUrl('/api/details',[symbol]),30000);
   if(!body.details?.[symbol])throw Error('Chart unavailable');
   details[symbol]={...body.details[symbol],loadedAt:Date.now()};
   render();
   return details[symbol].chart;
- })().finally(()=>detailRequests.delete(key));
- detailRequests.set(key,job);
+ })().finally(()=>detailRequests.delete(symbol));
+ detailRequests.set(symbol,job);
  return job;
 }
 $('refresh').onclick=refresh;
@@ -437,8 +501,23 @@ $('csv').onchange=async e=>{
 };
 const saved=read('apex-last-quotes-v20',read('apex-last-quotes-v12',{}));
 if(saved&&typeof saved==='object'&&!Array.isArray(saved))data=mergeQuotes({},saved);
-terminal=createTerminal({render,schedule,details:s=>details[s],chart:loadDrawerChart,columns:()=>[...cols,...EXTRA_COLUMNS],diagnostics:loadDiagnostics,
+terminal=createTerminal({render,schedule,renderPullbacks:()=>pullbacks?.render(),clearPullbackHistory:()=>pullbacks?.clearHistory(),details:s=>details[s],chart:loadDrawerChart,columns:()=>[...cols,...EXTRA_COLUMNS],diagnostics:loadDiagnostics,
  sortState:()=>({key:sortKey,direction}),applySort:(key,nextDirection)=>{sortKey=sortKeys.has(key)?key:'watch';direction=nextDirection===-1?-1:1;write('apex-sort-v20',{key:sortKey,direction});render()}});
+pullbacks=createPullbackPanel({
+ watchlist:()=>symbols,
+ symbols:()=>symbols.filter(symbol=>terminal.filter(symbol,{ignoreQuick:true})),
+ quote:symbol=>data[symbol],
+ core:symbol=>terminal.settings().core.includes(symbol),
+ chart:loadDrawerChart,
+ review:symbol=>terminal.settings().pullbackReviews[symbol],
+ materialUpdate:terminal.materialUpdate,
+ saveReview:terminal.savePullbackReview,
+ autoEnabled:()=>terminal.settings().autoPullbacks,
+ lowPower:()=>terminal.settings().power,
+ saveAuto:terminal.saveAutoPullbacks,
+ readHistory:terminal.readPullbackHistory,
+ saveHistory:terminal.savePullbackHistory
+});
 terminal.updateMarket(data,symbols,null);
 if(Object.values(data).some(q=>latest(q)))$('status').textContent='Saved browser observations · awaiting validated refresh';
 schedule();
