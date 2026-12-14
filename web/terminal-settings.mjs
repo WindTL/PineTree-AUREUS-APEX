@@ -43,6 +43,7 @@ const ID = /^[a-z0-9-]{1,45}$/;
 export const SYMBOL = /^[A-Z0-9^=.-]{1,20}$/;
 const SETTINGS_KEY = 'apex-terminal-settings';
 export const MAX_IMPORT_BYTES = 256 * 1024;
+export const MOAT_REVIEW = {pending:'未核實', stable:'維持', improving:'改善', weakening:'轉弱'};
 const text = (v,n) => typeof v === 'string' ? v.trim().slice(0,n) : '';
 const option = (v,set,fallback) => set.includes(v) ? v : fallback;
 const list = (v,max) => Array.isArray(v) ? v.slice(0,max) : [];
@@ -96,6 +97,16 @@ function normalizeRanges(value) {
     && r && finite(r.low) && finite(r.high) && r.low > 0 && r.high >= r.low && typeof r.currency === 'string'
     && /^[A-Z]{3}$/.test(r.currency) && r.basis === 'split-adjusted' && validDate(r.asOf) && sourceLink(r.source))
     .map(([symbol,r])=>[symbol,{low:r.low,high:r.high,currency:r.currency,basis:r.basis,asOf:r.asOf,source:sourceLink(r.source)}]));
+}
+
+export function normalizePullbackReview(review) {
+  const note = text(review?.note, 600), source = sourceLink(review?.source);
+  if (!note || !source || !validDate(review?.date)) return null;
+  const moat = option(review.moat,Object.keys(MOAT_REVIEW),'pending');
+  const {low,high,currency} = review.range || {};
+  if (review.range != null && (!finite(low) || !finite(high) || low<=0 || high<low ||
+      typeof currency!=='string' || !/^[A-Z]{3}$/.test(currency))) return null;
+  return {date:review.date,moat,note,source,range:review.range ? {low,high,currency} : null};
 }
 
 export function normalizeSettings(value = {}) {
@@ -153,6 +164,11 @@ export function normalizeSettings(value = {}) {
     group:activeGroups.length===1?activeGroups[0]:'all', activeGroups,
     savedViews,activeView:viewIds.has(v.activeView)?v.activeView:null,
     events:normalizeEvents(v.events), ranges:normalizeRanges(v.ranges),
+    autoPullbacks:v.autoPullbacks!==false,
+    pullbackReviews:Object.fromEntries(Object.entries(v.pullbackReviews || {}).slice(0,100).flatMap(([symbol,value])=>{
+      const review=SYMBOL.test(symbol) && normalizePullbackReview(value);
+      return review?[[symbol,review]]:[];
+    })),
     catalystNotes:list(v.catalystNotes,100).map(normalizeCatalyst).filter(Boolean)};
 }
 

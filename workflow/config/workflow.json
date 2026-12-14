@@ -1,0 +1,59 @@
+{
+  "workflow_version": "AUREUS-DAILY-1.0",
+  "timezone": "America/Toronto",
+  "cycle_days": 14,
+  "market_input_mode": "UPLOADED_EXPORT_REQUIRED",
+  "quote_service": "http://127.0.0.1:8787",
+  "bank_of_canada_fx_url": "https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json?recent=5",
+  "source_prompts": [
+    "research/AUREUS_APEX_v10_Master_Prompt.md",
+    "research/legacy/P1_R3.4.2_original.md",
+    "research/legacy/P2_R3.4.2_original.md",
+    "research/legacy/P3_R3.4.2_original.md",
+    "research/legacy/P4_R3.4.2_original.md"
+  ],
+  "daily_required_input_groups": [
+    {"id": "HOLDINGS", "accept_any": ["HOLDINGS"]},
+    {"id": "ACTIVITIES", "accept_any": ["ACTIVITIES"]},
+    {"id": "MARKET_EXPORT", "accept_any": ["MARKET_EXPORT"]}
+  ],
+  "order_readiness_input_groups": [
+    {"id": "OPEN_ORDERS", "accept_any": ["OPEN_ORDERS", "ZERO_OPEN_ORDERS_CONFIRMATION", "CLI_NO_OPEN_ORDERS_CONFIRMATION"]}
+  ],
+  "optional_input_types": [
+    "WATCHLIST",
+    "CRYPTO",
+    "KAREN_SNAPSHOT",
+    "ACCOUNT_CONTROL",
+    "OWNER_MAP",
+    "RESP_HORIZON",
+    "HOUSEHOLD_CONTEXT",
+    "FX_SNAPSHOT"
+  ],
+  "stage_outputs": {
+    "S0": ["00_input_receipt.md", "run_manifest.json", "portfolio_normalized.csv", "market_snapshot.csv", "fx_snapshot.json", "policy.json", "issues.json"],
+    "S1A": ["11_macro.md", "11_macro.json"],
+    "S1B": ["12_etf_exposure.md", "12_etf_exposure.json", "lookthrough.csv"],
+    "S1C": ["13_securities.md", "13_securities.json", "valuation_models.csv"],
+    "S1D": ["14_catalysts.md", "14_catalysts.json"],
+    "S2": ["20_long_term_strategy.md", "allocation_scenarios.csv", "cash_policy.json", "asset_decisions.csv"],
+    "S3": ["30_portfolio_audit.md", "account_budget.csv", "audit_handoff.json"],
+    "S4": ["40_order_book.csv", "40_wait_blocked.csv", "40_worst_case.json", "40_trade_plan.md"],
+    "S5": ["AUREUS_APEX_Investment_Decision_YYYYMMDD.md", "FINAL_VALIDATION.md"]
+  },
+  "policy": {
+    "policy_version": "AUREUS-APEX-v10.0+P1-P4-R3.4.2+VIX25+STRICT18",
+    "minimum_horizon_years": 10,
+    "vix_warning": "VIX > 25",
+    "vix_equal_25_triggers": false,
+    "gross_buy_cap_pct_per_account": 18,
+    "vix40_exception_authorized": false,
+    "nonreg_cash_floor_pct": 10,
+    "aureus_cash_pool": ["RAW_CASH", "ZMMK", "SGOV"],
+    "cash_pool_exclusions": ["USDC", "PENDING_SELL_PROCEEDS", "UNSETTLED_SELL_PROCEEDS", "PLANNED_SALES"],
+    "excluded_new_buys": ["XEQT", "XEQT.TO", "IBIT", "ABT"],
+    "manual_orders_only": true,
+    "automatic_trading": false,
+    "unknown_values": "NULL_WITH_REASON_NEVER_ZERO"
+  }
+}
