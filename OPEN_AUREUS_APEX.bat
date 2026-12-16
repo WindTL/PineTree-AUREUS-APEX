@@ -15,11 +15,20 @@ powershell -NoProfile -Command "try { $null=Invoke-WebRequest -UseBasicParsing -
 if not errorlevel 1 goto portbusy
 
 where git >nul 2>&1
-if errorlevel 1 goto missinggit
+if errorlevel 1 (
+  echo Git is unavailable. Starting the local checkout.
+  goto startlocal
+)
+git diff --quiet -- && git diff --cached --quiet --
+if errorlevel 1 (
+  echo GitHub update skipped because the local checkout has tracked changes or could not be checked.
+  goto startlocal
+)
 echo Updating repository with fast-forward only...
 git pull --ff-only
-if errorlevel 1 goto failed
+if errorlevel 1 echo GitHub update could not be applied. Starting the local checkout.
 
+:startlocal
 where node >nul 2>&1
 if errorlevel 1 goto missingnode
 node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
@@ -40,18 +49,13 @@ echo AUREUS APEX stopped. Review any error above.
 pause
 exit /b %APEX_EXIT%
 
-:missinggit
-echo Git was not found. Install Git for Windows and try again.
-pause
-exit /b 1
-
 :missingnode
 echo Install Node.js 22 or later from https://nodejs.org/ and try again.
 pause
 exit /b 1
 
 :failed
-echo Update or dependency installation failed. No security settings were changed.
+echo Dependency installation failed. Check npm and the errors above.
 pause
 exit /b 1
 

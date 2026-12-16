@@ -31,6 +31,7 @@ export async function recordObservations(db, quotes, symbols, now, retention) {
     const p = quotes[symbol]?.latest;
     if (!validPoint(p,now)) continue;
     const job = store.add({symbol, time:Date.parse(p.quoteTimestamp), observedAt:now, price:p.price, session:p.session,
+      validated:p.validationStatus==='VALID' && !(p.delaySeconds>0) && ['REALTIME','RECENT'].includes(p.freshnessStatus),
       date:p.tradingDate, currency:p.currency, source:p.source, meaning:p.timestampMeaning, reference:p.referencePrice});
     job.onerror = event => {
       if (job.error.name === 'ConstraintError') {
