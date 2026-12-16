@@ -1,15 +1,16 @@
 import {COMPONENTS, DEFAULT_THRESHOLDS, EVENT_KINDS, finite, validDate} from '../lib/market-intelligence.mjs';
 import {normalizeCatalyst} from '../lib/market-catalysts.mjs';
+import {TERMINAL_REFERENCES} from '../lib/terminal-session.mjs';
 
 export const MODES = {command:'Command', scan:'Quick Scan', overnight:'Overnight', terminal:'Data Terminal'};
 export const THEMES = {obsidian:'Sovereign Obsidian Gold', emerald:'Emerald Intelligence', midnight:'Midnight Terminal', oled:'Pure Black OLED', platinum:'Platinum Light'};
 export const SESSIONS = {LATEST:'Latest Session',REGULAR:'Regular',PRE_MARKET:'Pre-Market',AFTER_HOURS:'After-Hours',OVERNIGHT:'Overnight'};
-export const WIDGETS = {overview:'Market overview', summary:'Smart summary', breadth:'Watchlist breadth', priority:'Priority queue',
+export const WIDGETS = {overview:'Market overview', anomalies:'異常行情雷達', summary:'每日市場簡報', breadth:'Watchlist breadth', priority:'Priority queue',
   movers:'Market movers', catalysts:'催化劑雷達', heatmap:'Group heatmap', watchlist:'Smart watchlist', events:'Event radar', alerts:'Alert center', quality:'Data quality'};
 export const LAYOUTS = {
   command:Object.keys(WIDGETS),
-  scan:['summary','movers','alerts','catalysts','watchlist'],
-  overnight:['overview','movers','priority','quality','summary','catalysts','watchlist'],
+  scan:['anomalies','summary','movers','alerts','catalysts','watchlist'],
+  overnight:['overview','anomalies','movers','priority','quality','summary','catalysts','watchlist'],
   terminal:['summary','watchlist']
 };
 export const DEFAULT_GROUPS = [
@@ -41,6 +42,7 @@ export const PRESETS = {
 const TRADITIONAL_COLUMNS = PRESETS.full.slice(0,13);
 const ID = /^[a-z0-9-]{1,45}$/;
 export const SYMBOL = /^[A-Z0-9^=.-]{1,20}$/;
+export const comparisonSymbol = s=>SYMBOL.test(s) && !s.includes('^') && !s.includes('=') && !s.endsWith('-USD');
 const SETTINGS_KEY = 'apex-terminal-settings';
 export const MAX_IMPORT_BYTES = 256 * 1024;
 export const MOAT_REVIEW = {pending:'未核實', stable:'維持', improving:'改善', weakening:'轉弱'};
@@ -111,7 +113,7 @@ export function normalizePullbackReview(review) {
 
 export function normalizeSettings(value = {}) {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const v = migrateGroups(raw);
+  const v = migrateGroups(raw), overview=symbols(v.overview);
   const thresholds = Object.fromEntries(Object.entries(DEFAULT_THRESHOLDS).map(([key,def]) =>
     [key,bound(v.thresholds?.[key],key === 'earnings' || key === 'dividends' ? 0 : .1,100,def)]));
   const weights = Object.fromEntries(COMPONENTS.map(([key,,weight])=>[key,bound(v.weights?.[key],0,100,weight)]));
@@ -133,6 +135,9 @@ export function normalizeSettings(value = {}) {
       const before=widgets.includes('heatmap')?'heatmap':'watchlist';
       widgets.splice(widgets.indexOf(before),0,'catalysts');
     }
+    if (v.radarSchema!==1 && keys.includes('anomalies') && !widgets.includes('anomalies')) {
+      widgets.splice(widgets.indexOf('overview')+1,0,'anomalies');
+    }
     return [mode,widgets];
   }));
   const sessions = Object.fromEntries(Object.keys(MODES).map(mode=>[mode,
@@ -153,10 +158,12 @@ export function normalizeSettings(value = {}) {
       session:option(view.session,Object.keys(SESSIONS),'LATEST'),sortKey:option(view.sortKey,['watch',...PRESETS.full],'watch'),
       sortDirection:view.sortDirection===-1?-1:1}];
   });
-  return {version:1, groupSchema:GROUP_SCHEMA_VERSION, catalystSchema:1, theme:option(v.theme,Object.keys(THEMES),'obsidian'), language:option(v.language,['zh-Hant','en'],'zh-Hant'),
+  return {version:1, groupSchema:GROUP_SCHEMA_VERSION, catalystSchema:1, radarSchema:1, theme:option(v.theme,Object.keys(THEMES),'obsidian'), language:option(v.language,['zh-Hant','en'],'zh-Hant'),
     mode:option(v.mode,Object.keys(MODES),'command'), font:option(v.font,['small','standard','large'],'standard'),
     density:option(v.density,['compact','comfortable'],'compact'), interval:option(v.interval,[0,30,60,120],60),
     power:v.power === true, motion:v.motion === true, sound:v.sound === true, notifications:v.notifications === true,
+    overview:overview.length ? overview.slice(0,18) : [...TERMINAL_REFERENCES],
+    pinnedSymbols:symbols(v.pinnedSymbols),
     focus:v.focus === true, layouts, sessions, collapsed:ordered(v.collapsed,Object.keys(WIDGETS),[]), columns,
     pinned:ordered(v.pinned,columns,[]).filter(k=>k!=='symbol').slice(0,2), core:symbols(v.core), groups, weights, thresholds,
     retention:option(v.retention,[1,3,7,14],7), search:text(v.search,100),

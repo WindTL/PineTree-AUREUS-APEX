@@ -1,0 +1,22 @@
+{
+  "as_of": "YYYY-MM-DDTHH:mm:ss-05:00",
+  "cycle_start": "YYYY-MM-DD",
+  "accounts": [
+    {
+      "owner": "OWNER_NAME",
+      "account_name": "ACCOUNT_NAME",
+      "account_type": "TFSA|RRSP|RESP|NON_REG|CRYPTO|OTHER",
+      "cycle_start_value": null,
+      "cycle_start_value_currency": "CAD|USD",
+      "raw_cash": null,
+      "raw_cash_currency": "CAD|USD",
+      "settled_buying_power": null,
+      "settled_buying_power_currency": "CAD|USD",
+      "active_buy_orders_confirmed_zero": false,
+      "open_orders_snapshot_as_of": null,
+      "notes": null
+    }
+  ],
+  "resp_expected_first_withdrawal_date": null,
+  "owner_confirmation_complete": false
+}

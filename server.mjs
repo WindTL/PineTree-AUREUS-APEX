@@ -1,9 +1,12 @@
 import {createServer} from 'node:http';
-import {createHash} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
-import {fileURLToPath} from 'node:url';
+import {createEconomicCalendar} from './lib/economic-calendar.mjs';
+import {comparisonSeries} from './lib/stock-comparison.mjs';
+import {volumeWindow} from './lib/anomaly-radar.mjs';
+import {closedBars} from './lib/move-context.mjs';
+import {createTapeReader} from './lib/trade-tape.mjs';
+import {readDashboardAsset} from './lib/dashboard-assets.mjs';
 import {AlpacaProvider} from './lib/alpaca-provider.mjs';
-import {classifySession,marketProfile,expectedReferenceDay,dateKey} from './lib/market-time.mjs';
+import {classifySession,marketProfile,expectedReferenceDay,dateKey,previousTradingDay} from './lib/market-time.mjs';
 import {diagnosticsRow,mergeQuoteSnapshots,normalizeYahooQuote,chartFallbackCandidates} from './lib/unified-price-engine.mjs';
 import {YahooProvider} from './lib/yahoo-provider.mjs';
 import {createNightStream} from './night-stream.mjs';
@@ -14,9 +17,10 @@ import {createPriceAlertMonitor,priceAlertDirectory} from './lib/price-alerts.mj
 import {SecCatalystFeed} from './lib/sec-catalyst-feed.mjs';
 import {closedDailyHistory} from './lib/watchlist-pullbacks.mjs';
 
-const VERSION='3.0.0',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
+const VERSION='3.3.0',host='127.0.0.1',requestedPort=Number(process.env.AUREUS_PORT||8787),port=Number.isInteger(requestedPort)&&requestedPort>=1024&&requestedPort<=65535?requestedPort:8787,CACHE_MS=25000,MAX_SYMBOLS=100;
 const yahoo=new YahooProvider(),alpaca=new AlpacaProvider(),cache=new Map(),detailCache=new Map(),jobs=new Map(),chartAttempts=new Map();
 const secCatalysts=new SecCatalystFeed({userAgent:process.env.AUREUS_SEC_USER_AGENT});
+const readTape=createTapeReader(alpaca);
 let refreshQueue=Promise.resolve(),chartPauseUntil=0;
 function queuedRefresh(symbols){const task=refreshQueue.then(()=>refreshQuotes(symbols));refreshQueue=task.catch(()=>{});return task;}
 const usProfile=marketProfile({symbol:'AAPL',quoteType:'EQUITY',market:'us_market',exchange:'NMS',currency:'USD'});
@@ -88,18 +92,30 @@ async function refreshQuotes(symbols){
  return {version:VERSION,fetchedAt:new Date().toISOString(),displayTimestamp:new Date().toISOString(),quotes,warning:[...new Set(warnings.filter(Boolean).map(safeWarning))].join(' · '),coverage:{requested:symbols.length,returned:latest.length,currentSession:current.length},provider:{status:health.status,paused:Boolean(health.pauseUntil),chartPaused:Date.now()<chartPauseUntil,averageResponseTimeMs:health.averageResponseTimeMs},priceAlerts:priceAlerts.status(),stream:nightStream.status(),overnight:{active:classifySession(now,usProfile)==='OVERNIGHT',eligible:rows.filter(q=>q.usOvernightEligible).length,observed:rows.filter(q=>q.currentSession==='OVERNIGHT'&&q.latest?.session==='OVERNIGHT'&&['RECENT','REALTIME','DELAYED'].includes(q.currentSessionStatus)).length}};
 }
 
-function chartSeries(result){
- const rows=(result.quotes||[]).map(q=>({time:iso(q.date),price:q.close})).filter(q=>q.time&&number(q.price)&&q.price>0).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));if(!rows.length)return null;
+function chartSeries(result,symbol){
+ const currency=cache.get(symbol)?.quote?.latest?.currency;
+ if((result.meta?.symbol && result.meta.symbol!==symbol) ||
+    (currency && result.meta?.currency && result.meta.currency!==currency))return null;
+ const rows=(result.quotes||[]).map(q=>({time:iso(q.date),price:q.close})).filter(q=>q.time&&Date.parse(q.time)<=Date.now()&&number(q.price)&&q.price>0).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));if(!rows.length)return null;
  let zone=result.meta?.exchangeTimezoneName||'America/New_York',df;try{df=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});}catch{df=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});}
  const day=df.format(new Date(rows.at(-1).time)),last=rows.filter(q=>df.format(new Date(q.time))===day);if(last.length<2)return null;
- return {points:last.map(q=>q.price),start:last[0].time,end:last.at(-1).time,trend:(last.at(-1).price/last[0].price-1)*100};
+ return {sessions:closedBars(result,symbol,Date.now()),tapeConfigured:alpaca.status().configured,
+  volumeWindow:volumeWindow(result,cache.get(symbol)?.quote,Date.now()),points:last.map(q=>q.price),start:last[0].time,end:last.at(-1).time,trend:(last.at(-1).price/last[0].price-1)*100};
 }
 
-async function getDetail(symbol){
+async function getDetail(symbol,chartOnly=false){
+ if(!chartOnly && jobs.has('spark:'+symbol))await jobs.get('spark:'+symbol);
  const old=detailCache.get(symbol),now=Date.now();let value=old?.value||{},chartAt=old?.chartAt||0,divAt=old?.divAt||0;
  if(!yahoo.available(now)||now<chartPauseUntil)return {...value,chartError:'Chart service is paused'};
- if(now-chartAt>300000){try{const chart=await yahoo.chart(symbol,{period1:new Date(now-7*86400000),interval:'5m',includePrePost:false});value={...value,chart:chartSeries(chart),chartError:null};}catch(error){pauseChartOnLimit(error);value={...value,chartError:'Chart unavailable'};}chartAt=now;}
- if(now-divAt>86400000&&Date.now()>=chartPauseUntil&&yahoo.available()){
+ if(now-chartAt>300000){
+  try{
+   const stock=['US_EQUITY','CA_EQUITY'].includes(cache.get(symbol)?.quote?.profile?.kind);
+   const chart=await yahoo.chart(symbol,{period1:new Date(now-(stock?16:7)*86400000),interval:'5m',includePrePost:false,events:'split'});
+   value={...value,chart:chartSeries(chart,symbol),chartError:null};
+  }catch(error){pauseChartOnLimit(error);value={...value,chartError:'Chart unavailable'};}
+  chartAt=now;
+ }
+ if(!chartOnly&&now-divAt>86400000&&Date.now()>=chartPauseUntil&&yahoo.available()){
   try{const q=cache.get(symbol)?.quote;if(q?.currency==='PTS'||symbol.endsWith('=X')||symbol.endsWith('-USD'))value={...value,divShare:null,divExDate:null};
    else{const d=await yahoo.chart(symbol,{period1:new Date(now-366*86400000),interval:'1d',includePrePost:false,events:'div'}),raw=d.events?.dividends||[],divs=(Array.isArray(raw)?raw:Object.values(raw)).map(x=>({amount:x.amount,time:iso(x.date)})).filter(x=>number(x.amount)&&x.amount>=0&&x.time&&Date.parse(x.time)<=now).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));value={...value,divShare:divs[0]?.amount??null,divExDate:divs[0]?.time??null,divError:null};}
   }catch(error){pauseChartOnLimit(error);value={...value,divError:'Distribution unavailable'};}divAt=now;
@@ -115,6 +131,32 @@ async function getDetails(symbols){const details={};for(let i=0;i<symbols.length
 const chartRanges = {'5D':[7,'30m'],'1M':[31,'1d'],'3M':[93,'1d'],'6M':[186,'1d'],'1Y':[366,'1d'],'5Y':[null,'1wk']};
 const historyCache = new Map();
 let historyBusy = false;
+
+function yearToDateChart(rows,splitTimes,profile,now,currency) {
+ const yearStart = dateKey(now,profile.zone).slice(0,4)+'-01-01';
+ const priorClose = previousTradingDay(yearStart,profile);
+ const dated = rows.map(row=>({...row,date:dateKey(row.time,profile.zone)}));
+ const currentYear = dated.filter(row=>row.date>=yearStart);
+ if(!currentYear.length) return null;
+ const baseline = dated.findLast(row=>row.date===priorClose);
+ const series = baseline ? [baseline,...currentYear] : currentYear;
+ if(series.length<2) return null;
+ const last = series.at(-1);
+ const splitInPeriod = splitTimes.some(time=>{
+  const date = dateKey(time,profile.zone);
+  return date>=yearStart && date<=last.date;
+ });
+ const trendReason = !baseline?'MISSING_YEAR_BASE':splitInPeriod?'SPLIT_IN_PERIOD':null;
+ return {points:series.map(row=>row.price),start:series[0].time,end:last.time,currency,
+  trend:trendReason?null:(last.price/baseline.price-1)*100,trendReason};
+}
+
+function rememberHistory(key,time,chart){
+ historyCache.delete(key);
+ historyCache.set(key,{time,chart});
+ if(historyCache.size>120)historyCache.delete(historyCache.keys().next().value);
+}
+
 async function getHistory(symbol, range) {
  const key = symbol+':'+range, now = Date.now(), cached = historyCache.get(key);
  if(cached && now-cached.time < 300000) return cached.chart;
@@ -187,17 +229,42 @@ const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.method!=='GET'||!req.headers.host||![`${host}:${port}`,`localhost:${port}`].includes(req.headers.host)){res.writeHead(403);return res.end('Forbidden');}
  const u=new URL(req.url,`http://${host}:${port}`);
- if(u.pathname==='/'||u.pathname==='/index.html'){
-  res.setHeader('Content-Security-Policy',`default-src 'self'; script-src 'self' 'sha256-${scriptHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'`);
-  res.setHeader('Referrer-Policy','no-referrer');
-  res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html);
- }
- if(assets.has(u.pathname)){
-  const mime={css:'text/css; charset=utf-8',svg:'image/svg+xml',mjs:'text/javascript; charset=utf-8'};
-  res.setHeader('Content-Type',mime[u.pathname.split('.').at(-1)]);
-  return res.end(assets.get(u.pathname));
+ if(!u.pathname.startsWith('/api/')){
+  try{
+   const asset=await readDashboardAsset(u.pathname);
+   if(!asset){res.writeHead(404);return res.end('Not found');}
+   res.writeHead(200,asset.headers);
+   return res.end(asset.body);
+  }catch{
+   res.writeHead(503);return res.end('Dashboard file unavailable. Reload to retry.');
+  }
  }
  if(u.pathname==='/api/health')return sendJson(res,200,{status:'ok',version:VERSION,providers:{yahoo:yahoo.status(),alpaca:alpaca.status()},cacheEntries:cache.size});
+ if(u.pathname==='/api/sparklines'){
+  const list=symbolsFrom(u);
+  if(!list.length||list.length>3)return sendJson(res,400,{error:'Supply 1–3 symbols'});
+  const charts={};
+  for(const symbol of list){
+   const detail=await (jobs.get('detail:'+symbol) || once('spark:'+symbol,()=>getDetail(symbol,true)));
+   charts[symbol]=detail.chartError?null:detail.chart??null;
+  }
+  return sendJson(res,200,{charts,paused:!yahoo.available()||Date.now()<chartPauseUntil});
+ }
+ if(u.pathname==='/api/economic-calendar')return sendJson(res,200,await once('economic-calendar',calendar));
+ if(u.pathname==='/api/trade-tape'){
+  const list=symbolsFrom(u);
+  if(req.headers['sec-fetch-site']!=='same-origin' || list.length!==1)return sendJson(res,403,{error:'Local dashboard only'});
+  const symbol=list[0],start=Number(u.searchParams.get('start'));
+  return sendJson(res,200,await readTape(symbol,cache.get(symbol)?.quote,start));
+ }
+ if(u.pathname==='/api/fundamentals'){
+  const list=symbolsFrom(u);
+  if(list.length!==1 || !/^[A-Z0-9][A-Z0-9.-]*$/.test(list[0]) || list[0].endsWith('-USD'))
+   return sendJson(res,400,{error:'Supply one equity symbol'});
+  const symbol=list[0];
+  if(cache.get(symbol)?.quote?.quoteType==='ETF')return sendJson(res,200,{data:null,reason:'ETF 不適用個股指標'});
+  return sendJson(res,200,await fundamentals(symbol));
+ }
  if(u.pathname==='/api/catalysts'){
   const result=await secCatalysts.read(symbolsFrom(u));
   return sendJson(res,200,result);

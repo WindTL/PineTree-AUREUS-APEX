@@ -34,7 +34,9 @@ test('CSV, custom symbols, refresh and auto-refresh remain present',()=>{
 });
 
 test('Windows launcher updates safely, prevents duplicates, health-checks and starts locally',()=>{
- assert.match(bat,/git pull --ff-only/);assert.match(bat,/node -e/);assert.match(bat,/npm\.cmd install/);assert.match(bat,/npm\.cmd start/);assert.match(bat,/api\/health/);assert.match(bat,/127\.0\.0\.1:8787/);
+ assert.match(bat,/git diff --quiet -- && git diff --cached --quiet --\r?\nif errorlevel 1 \(\r?\n[^\r\n]+\r?\n\s+goto startlocal/);
+ assert.match(bat,/git pull --ff-only\r?\nif errorlevel 1 echo [^\r\n]+\r?\n\r?\n:startlocal/);
+ assert.match(bat,/node -e/);assert.match(bat,/npm\.cmd install/);assert.match(bat,/npm\.cmd start/);assert.match(bat,/api\/health/);assert.match(bat,/127\.0\.0\.1:8787/);
 });
 
 test('unofficial stream rejects generic extended ticks without explicit BOATS venue',()=>{
