@@ -26,6 +26,14 @@ function queuedRefresh(symbols){const task=refreshQueue.then(()=>refreshQuotes(s
 const usProfile=marketProfile({symbol:'AAPL',quoteType:'EQUITY',market:'us_market',exchange:'NMS',currency:'USD'});
 const isCurrentNight=(time,now)=>classifySession(time,usProfile)==='OVERNIGHT'&&classifySession(now,usProfile)==='OVERNIGHT';
 const nightStream=createNightStream(isCurrentNight,{enabled:process.env.AUREUS_ENABLE_UNOFFICIAL_STREAM==='1'});
+const html=await readFile(fileURLToPath(new URL('./index.html',import.meta.url)));
+const dashboardScript=html.toString().replace(/\r\n?/g,'\n').match(/<script type="module">([\s\S]*?)<\/script>/)?.[1] || '';
+const scriptHash=createHash('sha256').update(dashboardScript).digest('base64');
+const assets=new Map(await Promise.all([
+ '/web/terminal.css','/web/apex.svg','/web/terminal.mjs','/web/terminal-settings.mjs','/web/market-memory.mjs',
+ '/lib/market-time.mjs','/lib/market-snapshot.mjs','/lib/market-intelligence.mjs','/lib/terminal-session.mjs','/lib/terminal-alerts.mjs','/lib/security-profiles.mjs',
+ '/lib/market-catalysts.mjs','/lib/catalyst-bulletin.mjs','/lib/watchlist-pullbacks.mjs','/web/watchlist-pullbacks.mjs'
+].map(async path=>[path,await readFile(new URL('.'+path,import.meta.url))])));
 const number=n=>typeof n==='number'&&Number.isFinite(n);
 const iso=t=>{if(t==null)return null;const d=new Date(typeof t==='number'&&t<1e12?t*1000:t);return Number.isFinite(+d)?d.toISOString():null;};
 
@@ -120,28 +128,7 @@ async function getDetail(symbol,chartOnly=false){
 
 async function getDetails(symbols){const details={};for(let i=0;i<symbols.length;i+=2)await Promise.all(symbols.slice(i,i+2).map(async s=>{details[s]=await once('detail:'+s,()=>getDetail(s));}));return {details};}
 
-const chartRanges = {COMPARE:[1855,'1d'],'5D':[7,'30m'],'1M':[31,'1d'],'3M':[93,'1d'],'6M':[186,'1d'],'1Y':[366,'1d'],'5Y':[null,'1wk']};
-const calendar=createEconomicCalendar();
-const fundamentalsCache=new Map();
-function fundamentals(symbol){
- return once('fundamentals:'+symbol,async()=>{
-  const now=Date.now(),entry=fundamentalsCache.get(symbol);
-  if(entry && now<entry.until)return entry.value;
-  if(!yahoo.available(now) || now<chartPauseUntil)return {data:null,reason:'行情服務暫停'};
-  let value;
-  try{
-   const data=await yahoo.comparisonFundamentals(symbol);
-   value={data,reason:data?null:'供應商未提供可核對的個股基本面'};
-  }catch(error){
-   pauseChartOnLimit(error);
-   value={data:null,reason:Date.now()<chartPauseUntil?'行情服務暫停':'基本面暫時無法取得'};
-  }
-  fundamentalsCache.delete(symbol);
-  fundamentalsCache.set(symbol,{value,until:now+(value.data?1800000:60000)});
-  if(fundamentalsCache.size>120)fundamentalsCache.delete(fundamentalsCache.keys().next().value);
-  return value;
- });
-}
+const chartRanges = {'5D':[7,'30m'],'1M':[31,'1d'],'3M':[93,'1d'],'6M':[186,'1d'],'1Y':[366,'1d'],'5Y':[null,'1wk']};
 const historyCache = new Map();
 let historyBusy = false;
 
@@ -183,20 +170,9 @@ async function getHistory(symbol, range) {
   else period1.setTime(now-(days+(range==='1Y'?14:0))*86400000);
   const value = await yahoo.chart(symbol,{period1,interval,includePrePost:false,
    ...(range==='1Y'?{events:'split'}:{})});
-  if(range==='COMPARE'){
-   const series=comparisonSeries(symbol,value,now);
-   if(value.meta.instrumentType==='EQUITY'){
-    const result=await fundamentals(symbol);
-    series.fundamentals=result.data;
-    series.fundamentalsReason=result.reason;
-   }
-   rememberHistory(key,now,series);
-   return series;
-  }
   const quote = cache.get(symbol)?.quote?.latest;
   if(value.meta?.symbol && value.meta.symbol!==symbol || quote?.currency && value.meta?.currency && quote.currency!==value.meta.currency) throw Error('Chart identity mismatch.');
   let rows = (value.quotes || []).map(q=>({time:iso(q.date),price:q.close,
-   volume:Number.isSafeInteger(q.volume)&&q.volume>=0?q.volume:null,
    low:number(q.low)&&q.low>0&&q.low<=q.close?q.low:null,high:number(q.high)&&q.high>=q.close?q.high:null}))
    .filter(q=>q.time && Date.parse(q.time)<=now && number(q.price) && q.price>0).sort((a,b)=>a.time.localeCompare(b.time));
   if(range==='5D') {
@@ -208,16 +184,13 @@ async function getHistory(symbol, range) {
   const chart = visible.length>=2 ? {points:visible.map(q=>q.price),start:visible[0].time,end:visible.at(-1).time,
    trend:(visible.at(-1).price/visible[0].price-1)*100, currency:value.meta?.currency ?? null} : null;
   if(chart && range==='1Y'){
-   const profile=cache.get(symbol)?.quote?.profile || marketProfile({...value.meta,symbol});
+   const zone=cache.get(symbol)?.quote?.profile?.zone || marketProfile({...value.meta,symbol}).zone;
    const splitTimes=Object.values(value.events?.splits || {}).map(split=>iso(split.date)).filter(Boolean);
-   Object.assign(chart,closedDailyHistory(rows,splitTimes,profile.zone,now),{
-    symbol:value.meta?.symbol??null,
-    volumeHistoryVerified:Boolean(value.meta?.symbol===symbol && value.meta.currency &&
-      splitTimes.length===Object.values(value.events?.splits||{}).length),
-    ytd:yearToDateChart(rows,splitTimes,profile,now,chart.currency)
-   });
+   Object.assign(chart,closedDailyHistory(rows,splitTimes,zone,now));
   }
-  rememberHistory(key,now,chart);
+  historyCache.delete(key);
+  historyCache.set(key,{time:now,chart});
+  if(historyCache.size>120) historyCache.delete(historyCache.keys().next().value);
   return chart;
  } catch(error) {
   pauseChartOnLimit(error);

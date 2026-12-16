@@ -117,29 +117,24 @@ function quoteFields(p, currency) {
   return esc(shown);
 }
 
-function chartMarkup(chart,{compact=false,range,quote}={}) {
-  const display=LONG_TRENDS[range];
+function chartMarkup(chart,{compact=false,weekly=false,quote}={}) {
   const points = chart?.points;
   if (!Array.isArray(points) || points.length<2 || !points.every(x=>number(x) && x>0)) {
-    return empty(display?'N/A · 可用的'+display.bar+'資料不足。':'Chart unavailable for this range.');
+    return empty(weekly?'N/A · 可用的週線資料不足。':'Chart unavailable for this range.');
   }
   const min=Math.min(...points),max=Math.max(...points);
   const line=points.map((p,i)=>(8+344*i/(points.length-1)).toFixed(2)+','+(max===min?72:132-116*(p-min)/(max-min)).toFixed(2)).join(' ');
-  const trend=chart.trend;
+  const trend=weekly?(points.at(-1)/points[0]-1)*100:chart.trend;
   const graphic='<svg class="'+(compact?'security-trend-chart':'drawer-chart')+' '+color(trend)+
     '" viewBox="0 0 360 148" preserveAspectRatio="none" role="img" aria-label="'+
-    (display?.image || 'Observed provider chart closes')+
+    (weekly?'供應商週線價格走勢':'Observed provider chart closes')+
     '"><path d="M8 16H352 M8 74H352 M8 132H352" stroke="var(--line)" stroke-dasharray="4 4"/><polyline fill="none" stroke="currentColor" stroke-width="1.8" vector-effect="non-scaling-stroke" points="'+line+'"/></svg>';
-  if (display) {
+  if (weekly) {
     const endpoint=(date,value)=>'<span><small>'+esc(dateKey(date || '',quote?.profile?.zone) || '日期 N/A')+
       '</small><b>'+esc(price(value,quote?.currency))+'</b></span>';
-    const title=range==='YTD'?'YTD 漲跌':'期間漲跌';
-    const reason=range==='YTD' && (chart.trendReason==='MISSING_YEAR_BASE'?'去年最後交易日收盤價待核對。':
-      chart.trendReason==='SPLIT_IN_PERIOD'?'今年有拆股，漲跌基準待核對。':'');
-    return graphic+'<div class="security-trend-values" role="group" aria-label="首末'+display.bar+'日期及價格">'+endpoint(chart.start,points[0])+
-      '<span><small>'+title+(chart.currency?' · '+esc(chart.currency):'')+'</small><b class="'+color(trend)+'">'+
-      (number(trend)?percent(trend):'N/A')+'</b></span>'+endpoint(chart.end,points.at(-1))+'</div>'+
-      (reason?'<p class="micro">'+reason+'</p>':'')+(compact?'':'<p class="micro">'+display.caption+'</p>');
+    return graphic+'<div class="security-trend-values" role="group" aria-label="首末週線日期及價格">'+endpoint(chart.start,points[0])+
+      '<span><small>期間漲跌'+(chart.currency?' · '+esc(chart.currency):'')+'</small><b class="'+color(trend)+'">'+percent(trend)+'</b></span>'+
+      endpoint(chart.end,points.at(-1))+'</div>'+(compact?'':'<p class="micro">每週收盤 · 本週可能尚未收盤</p>');
   }
   return graphic+
     '<p class="micro">'+esc(time(chart.start))+' → '+esc(time(chart.end))+' · Provider bar closes · '+percent(chart.trend)+'</p>';
@@ -213,10 +208,10 @@ export function createTerminal(bridge) {
     const leadership=profile.hasProfile&&!profile.source&&profile.leadership!=='ASSET'?'初評 · '+LEADERSHIP_LABELS[profile.leadership]:LEADERSHIP_LABELS[profile.leadership];
     return '<header class="security-popover-head"><div><span class="security-symbol">'+esc(symbol)+'</span><small>'+esc(profile.type)+
       (profile.alias?' · 參考標的 '+esc(profile.canonical):'')+'</small><h3>'+esc(profile.name)+'</h3></div>'+
-      '<span class="leadership-badge '+profile.leadership.toLowerCase()+'">'+esc(leadership)+'</span>'+
-      (drawer?'':'<button class="tiny" data-dismiss-preview aria-label="關閉預覽">×</button>')+'</header>'+
-      '<div class="preview-summary">'+pinButton(symbol)+'<small>'+esc(p?[p.session,status,time(p.quoteTimestamp)].join(' · '):'N/A')+'</small></div>'+
-      previewStats(q,symbol,settings,Date.now())+context+(drawer?'':previewControls(symbol,'both'))+
+      '<span class="leadership-badge '+profile.leadership.toLowerCase()+'">'+esc(leadership)+'</span></header>'+
+      (drawer?'':'<section class="security-trend"><h4>5 年價格走勢 <small>每週收盤 · 本週可能尚未收盤</small></h4>'+
+        '<div class="security-trend-data" role="status">'+
+        empty(settings.power?'省電模式 · 點擊代號，在歷史行情選擇 5 年。':'讀取歷史行情…')+'</div></section>')+
       well('基本資料',profile.business)+profileCatalysts(symbol,drawer)+'<div class="security-columns">'+well('護城河',profile.moat)+well('獨特優勢',profile.edge)+'</div>'+
       well('板塊地位 · 本地研究判斷',profile.leaderReason+(scopes?' · '+scopes:''))+
       '<section class="security-risk '+riskClass+'"><div class="security-risk-head"><span>風險指數 <small>本地觀察分</small></span><strong>'+riskSummary+'</strong></div>'+
@@ -304,17 +299,15 @@ export function createTerminal(bridge) {
     anchor.setAttribute('aria-describedby','securityPopover');
     bridge.moves?.preview(symbol);
     positionSecurityPopover(anchor);
-    for (const section of popover.querySelectorAll('[data-preview]')) loadSecurityTrend(section);
+    if (!settings.power) loadSecurityTrend(symbol,anchor,popover);
   }
 
-  async function loadSecurityTrend(section) {
-    const symbol=section.closest('[data-security]').dataset.security;
-    const range=section.dataset.preview, trend=section.querySelector('.security-trend-data');
-    const current=()=>trend.isConnected && !trend.closest('[hidden]');
+  async function loadSecurityTrend(symbol,anchor,popover) {
+    const trend=popover.querySelector('.security-trend-data');
+    const current=()=>profileAnchor===anchor && anchor.isConnected && trend.isConnected && !popover.hidden;
     try {
-      const cached=range==='1D'?bridge.dayCharts.chart(symbol):null;
-      const chart=cached || await bridge.chart(symbol,range,current);
-      if (current()) trend.innerHTML=chartMarkup(chart,{compact:true,range,quote:quotes[symbol]});
+      const chart=await bridge.chart(symbol,'5Y',current);
+      if (current()) trend.innerHTML=chartMarkup(chart,{compact:true,weekly:true,quote:quotes[symbol]});
     } catch {
       if (current()) trend.innerHTML=empty('N/A · 歷史行情暫時無法取得。');
     }
@@ -1132,9 +1125,9 @@ export function createTerminal(bridge) {
       '</section><section class="drawer-sect"><h3>Price range</h3><p>Day '+range(q?.dayLow,q?.dayHigh)+'</p>'+bounds(q?.dayLow,q?.dayHigh)+
       '<p>52 weeks '+range(q?.weekLow,q?.weekHigh)+' · Verified distance high '+percent(item?.distance?.high)+' / low '+percent(item?.distance?.low)+'</p>'+
       bounds(q?.weekLow,q?.weekHigh)+'</section><section class="drawer-sect"><h3>History</h3><div class="module-controls">'+
-      Object.entries({'1D':'1D','5D':'5D','1M':'1M','3M':'3M','6M':'6M',YTD:'YTD','1Y':'52 週','5Y':'5 年'}).map(([r,label])=>
+      Object.entries({'1D':'1D','5D':'5D','1M':'1M','3M':'3M','6M':'6M','1Y':'52 週','5Y':'5 年'}).map(([r,label])=>
         '<button class="tiny" data-chart="'+r+'" aria-pressed="'+(r===chartRange)+'">'+label+'</button>').join('')+'</div><div id="drawerChart">'+
-      (chartLoading?empty('Loading chart…'):chartError?empty(chartError):chartMarkup(drawerChart,{range:chartRange,quote:q}))+'</div></section>'+
+      (chartLoading?empty('Loading chart…'):chartError?empty(chartError):chartMarkup(drawerChart,{weekly:chartRange==='5Y',quote:q}))+'</div></section>'+
       '<section class="drawer-sect"><h3>Events &amp; data</h3>'+(item?.events.map(x=>'<p>'+eventMarkup(x)+'</p>').join('') || '<p>Upcoming events N/A</p>')+
       '<p id="drawerDistribution">Last historical distribution '+price(d?.divShare,q?.currency)+' · Ex-date '+esc(time(d?.divExDate))+'</p>'+
       '<p>Annual dividend rate '+(number(q?.annualDividendRate)?price(q.annualDividendRate,q.currency):'N/A')+'</p>'+
@@ -1166,7 +1159,7 @@ export function createTerminal(bridge) {
         if(range==='1D'||range==='1Y')renderActivity();
         if(range==='1D')bridge.moves?.queue();
         const target=$('drawerChart');
-        target.innerHTML=chartError?empty(chartError):chartMarkup(drawerChart,{range,quote:quotes[symbol]});
+        target.innerHTML=chartError?empty(chartError):chartMarkup(drawerChart,{weekly:range==='5Y',quote:quotes[symbol]});
         if (range==='1D' && drawerSymbol) {
           const current=bridge.details(drawerSymbol);
           const historic=$('drawerDistribution');
@@ -1541,14 +1534,6 @@ export function createTerminal(bridge) {
     filter:(s,{ignoreQuick=false}={})=>s.includes(settings.search.toUpperCase()) && (!settings.activeGroups.length || settings.activeGroups.some(id=>id==='ungrouped'
       ? !items[s]?.tags.length:items[s]?.tags.some(g=>g.id===id)))
       && (ignoreQuick || !model || matches(items[s] || {},settings.quick,model)),
-    briefState:()=>({model,radar,vix:quotes['^VIX'],fetchedAt:metadata.fetchedAt,
-      language:settings.language,power:settings.power,groupName:g=>GROUP_ZH[g.id]||g.name,
-      sourceStatus:SEC_STATUS[secFeed.status],eventStatus:key=>CATALYST_STATUS[key]||'待核實'}),
-    radarState:()=>({samples,observed:observed && Boolean(metadata.quotes),pinned:[...comparisons.keys()]}),
-    chartsEnabled:()=>observed && !settings.power && !provider?.paused && !provider?.chartPaused,
-    pinRow:s=>save({pinnedSymbols:settings.pinnedSymbols.includes(s)?settings.pinnedSymbols.filter(x=>x!==s):[s,...settings.pinnedSymbols].slice(0,100)}),
-    topMoves:list=>list.filter(s=>model.breadth.observations[s]?.change)
-      .sort((a,b)=>Math.abs(model.breadth.observations[b].change)-Math.abs(model.breadth.observations[a].change)).slice(0,10),
     materialUpdate:s=>radar?.bySymbol[s]?.recent.find(row=>row.material && row.status==='confirmed'),
     savePullbackReview:(symbol,review)=>save({pullbackReviews:{...settings.pullbackReviews,[symbol]:review}}),
     saveAutoPullbacks:value=>save({autoPullbacks:value}),

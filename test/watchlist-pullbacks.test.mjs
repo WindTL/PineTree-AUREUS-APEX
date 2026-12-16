@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {addDays,isTradingDay,marketProfile} from '../lib/market-time.mjs';
-import {analyzePullback,closedDailyHistory,dailyActivity,isNearPeriodLow} from '../lib/watchlist-pullbacks.mjs';
+import {analyzePullback,closedDailyHistory,isNearPeriodLow} from '../lib/watchlist-pullbacks.mjs';
 import {normalizeSettings} from '../web/terminal-settings.mjs';
 import {normalizeYahooQuote} from '../lib/unified-price-engine.mjs';
 
@@ -123,27 +123,7 @@ test('the previous December session cannot create a new record for the current y
 test('a provisional daily bar is excluded from the scanner history while preserving split dates',()=>{
   const rows = [{time:previous+'T14:30:00Z',price:80,low:75,high:90},{time:date+'T14:30:00Z',price:88,low:70,high:99}];
   const result = closedDailyHistory(rows,[date+'T14:30:00Z'],profile.zone,now);
-  assert.deepEqual(result,{daily:[{date:previous,close:80,low:75,high:90,volume:null}],splits:[date]});
-});
-
-test('volume spikes and same-direction runs use completed consecutive sessions and prior volume only',()=>{
-  const q={...quote,symbol:'TEST',regular:{...quote.regular,symbol:'TEST'}};
-  const daily=baseChart.daily.slice(-25).map((row,i)=>({...row,volume:i<22?100:200,close:104-i}));
-  const chart={daily,volumeHistoryVerified:true,currency:'USD',symbol:'TEST',splits:[]};
-  const read=(fields={})=>dailyActivity(q,{...chart,...fields},now);
-  const result=read();
-  assert.equal(result.streak,3);
-  assert.equal(result.direction,-1);
-  assert.deepEqual(result.rows.map(r=>r.spike),[false,false,true,false,false]);
-  approx(result.rows.at(-1).ratio,200/110);
-  assert.equal(read({daily:daily.map((r,i)=>({...r,close:56+i}))}).direction,1);
-  assert.equal(read({daily:daily.map((r,i)=>i===23?{...r,volume:100}:r)}).streak,1);
-  for(const fields of [{daily:daily.slice(1)},{daily:[...daily,daily[0]]},{symbol:'OTHER'},{currency:'CAD'},
-    {splits:[previous]},{volumeHistoryVerified:false},{daily:daily.map(r=>({...r,volume:null}))},
-    {daily:daily.map(r=>({...r,close:300}))}]){
-    assert.equal(read(fields).rows,null);
-    assert.ok(read(fields).reason);
-  }
+  assert.deepEqual(result,{daily:[{date:previous,close:80,low:75,high:90}],splits:[date]});
 });
 
 test('settings keep evidence-backed review inputs and drop invalid sources or ranges',()=>{
