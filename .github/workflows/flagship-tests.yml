@@ -1,8 +1,13 @@
 name: AUREUS Flagship Tests
 
 on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
   push:
     branches:
+      - main
       - feature/v3.0-sovereign-flagship
 
 permissions:
@@ -15,7 +20,7 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - name: Check out the pushed commit
+      - name: Check out the candidate commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -33,3 +38,9 @@ jobs:
 
       - name: Audit watchlist groups
         run: npm run audit:groups
+
+      - name: Install Playwright for the runner's Microsoft Edge
+        run: python -m pip install playwright==1.65.2
+
+      - name: Verify dashboard startup and desktop and mobile views offline
+        run: python -u scripts/test_terminal_ui.py --offline

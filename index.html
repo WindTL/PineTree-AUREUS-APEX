@@ -331,12 +331,14 @@
 <script type="module">
 import {createTerminal, esc, EXTRA_COLUMNS, MAX_IMPORT_BYTES, saveDownload, terminalSymbols} from "./web/terminal.mjs";
 import {buildMarketSnapshot, snapshotFilename} from "./lib/market-snapshot.mjs";
+import {createMarketTools} from './web/market-tools.mjs';
+import {createDayCharts, sinceOpen, yearPosition, percentLabel} from "./web/dashboard-view.mjs";
 import {createPullbackPanel} from "./web/watchlist-pullbacks.mjs";
 
 const $=id=>document.getElementById(id), DEFAULT='^VIX ^VXN VOO VFV.TO TEC.TO CADUSD=X IONQ QNT QBTS RGTI QQQ SPMO XMTM.TO XEQT.TO ZMMK.TO SGOV CEG MRVL DIS TSLA VRT NVDA MU PLTR RY.TO COHR LITE FORM COST AAOI AMD BTC-USD RKLB SPCX AAPL AMD.TO AMKR AMZN AMZN.TO ASML ASML.TO AVAV AVGO AVGO.TO BABA CBRS CEV COO COST.TO CP CP.TO CRS DHR ENTG ETN GLW GOOG.TO GOOGL TSM ISRG ISRG.TO LIN LLY LLY.TO LUNR MMSI MOD MSFT WST MSFT.TO MU.TO NEM NVDA.TO NVT PLAB PLTR.TO PWR ROP SMH SPGI SPY SPYG SPYI STRL SYM TAO22974-USD TDG TDY TSLA.TO VRT.TO'.split(' ');
 const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}, write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const clean=s=>[...new Set(s.toUpperCase().split(/[\s,;]+/).filter(x=>/^[A-Z0-9^=.-]{1,20}$/.test(x)))].slice(0,100);
-let symbols=read('apex-symbols-v11',null),data={},pending=null,timer,generation=0,terminal,pullbacks;
+let symbols=read('apex-symbols-v11',null),data={},pending=null,timer,generation=0,terminal,pullbacks,tools;
 if(Array.isArray(symbols))symbols=clean(symbols.filter(s=>typeof s==='string').join(' '));
 if(!Array.isArray(symbols)||!symbols.length){const old=read('apex-symbols',[]),legacy="^VIX ^VXN ^GSPC ^IXIC VOO VFV.TO TEC.TO CADUSD=X IONQ QNT QBTS RGTI QQQ SPMO XMTM.TO XEQT.TO ZMMK.TO SGOV NVDA TSM ASML VRT CEG GOOGL MSFT AMKR ETN LLY WST ISRG COO MMSI".split(" ");symbols=clean(DEFAULT.concat(Array.isArray(old)?old.filter(s=>typeof s==='string'&&!legacy.includes(s)):[]).join(' '));write('apex-symbols-v11',symbols);}
 let details={},detailBusy=false,savedSort=read('apex-sort-v20',{key:'watch',direction:1}),sortKey=savedSort.key||'watch',direction=savedSort.direction===-1?-1:1;
@@ -611,12 +613,18 @@ const detailRequests=new Map();
 const longHistoryCharts=new Map();
 let historyQueue=Promise.resolve();
 function loadHistoryChart(symbol,range,stillNeeded){
+ const key=symbol+':'+range, cacheable=range==='1Y'||range==='5Y'||range==='COMPARE';
+ const cachedChart=()=>{
+  const entry=cacheable ? longHistoryCharts.get(key) : null;
+  return entry && Date.now()-entry.loadedAt<300000 ? entry : null;
+ };
+ const cached=cachedChart();
+ if(cached && stillNeeded())return Promise.resolve(cached.chart);
  // The local history endpoint handles one upstream chart request at a time.
  const request=historyQueue.then(async()=>{
   if(!stillNeeded())return null;
-  const key=symbol+':'+range, cacheable=range==='1Y'||range==='5Y';
-  const cached=cacheable ? longHistoryCharts.get(key) : null;
-  if(cached && Date.now()-cached.loadedAt<300000)return cached.chart;
+  const cached=cachedChart();
+  if(cached)return cached.chart;
   const url=quoteUrl('/api/history',[symbol]);
   url.searchParams.set('range',range);
   const {chart}=await fetchJson(url,30000);
@@ -632,6 +640,7 @@ function loadHistoryChart(symbol,range,stillNeeded){
 }
 async function loadDrawerChart(symbol,range,stillNeeded){
  if(!apiBase())throw Error('Charts require the Windows local service.');
+ if(range==='YTD')return (await loadHistoryChart(symbol,'1Y',stillNeeded))?.ytd ?? null;
  if(range!=='1D')return loadHistoryChart(symbol,range,stillNeeded);
  if(details[symbol]?.chart&&Date.now()-(details[symbol].loadedAt||0)<300000)return details[symbol].chart;
  if(detailRequests.has(symbol))return detailRequests.get(symbol);
@@ -666,9 +675,28 @@ $('csv').onchange=async e=>{
 };
 const saved=read('apex-last-quotes-v20',read('apex-last-quotes-v12',{}));
 if(saved&&typeof saved==='object'&&!Array.isArray(saved))data=mergeQuotes({},saved);
-terminal=createTerminal({render,schedule,renderPullbacks:()=>pullbacks?.render(),clearPullbackHistory:()=>pullbacks?.clearHistory(),details:s=>details[s],chart:loadDrawerChart,columns:()=>[...cols,...EXTRA_COLUMNS],diagnostics:loadDiagnostics,
+// An older running service may not yet allow the new modules. Keep the quote table usable.
+const analytics=await Promise.all([import('./web/daily-brief.mjs'),import('./web/fundamentals.mjs')]).catch(()=>null);
+const funds=analytics?.[1].createFundamentalPanel({esc,load:s=>fetchJson(quoteUrl('/api/fundamentals',[s]),18000)});
+const moveModule=await import('./web/move-context.mjs').catch(()=>null);
+moves=moveModule?.createMovePanel({
+ esc,quote:s=>data[s],enabled:()=>terminal.chartsEnabled()&&!dayCharts.paused(),
+ chart:s=>{
+  const a=dayCharts.chart(s),b=details[s]?.chart;
+  return !b?.sessions||a?.sessions&&a.end>=b.end?a:b;
+ },
+ indices:list=>fetchJson(quoteUrl('/api/sparklines',list),30000),
+ tape:(s,start)=>{const u=quoteUrl('/api/trade-tape',[s]);u.searchParams.set('start',start);return fetchJson(u,30000);}
+});
+terminal=createTerminal({render,schedule,dayCharts,onRadar,funds,moves,
+ cachedAnnual:s=>{
+  const entry=longHistoryCharts.get(s+':1Y');
+  return entry && Date.now()-entry.loadedAt<300000?entry.chart:null;
+ },
+ extraQuotes:list=>fetchJson(quoteUrl('/api/quotes',list)),renderPullbacks:()=>pullbacks?.render(),clearPullbackHistory:()=>pullbacks?.clearHistory(),details:s=>details[s],chart:loadDrawerChart,columns:()=>[...cols,...EXTRA_COLUMNS],diagnostics:loadDiagnostics,
  sortState:()=>({key:sortKey,direction}),applySort:(key,nextDirection)=>{sortKey=sortKeys.has(key)?key:'watch';direction=nextDirection===-1?-1:1;write('apex-sort-v20',{key:sortKey,direction});render()}});
 pullbacks=createPullbackPanel({
+ onRadar,
  watchlist:()=>symbols,
  symbols:()=>symbols.filter(symbol=>terminal.filter(symbol,{ignoreQuick:true})),
  quote:symbol=>data[symbol],
@@ -682,6 +710,15 @@ pullbacks=createPullbackPanel({
  saveAuto:terminal.saveAutoPullbacks,
  readHistory:terminal.readPullbackHistory,
  saveHistory:terminal.savePullbackHistory
+});
+const brief=analytics?.[0].createBriefing({state:terminal.briefState,openDrawer:terminal.openDrawer,
+ hidePreview:terminal.hideSecurityPopover,loadCalendar:()=>fetchJson('/api/economic-calendar',10000),queue:onRadar});
+if(brief){$('briefTop').hidden=$('briefOpen').hidden=false;}
+else{$('briefTop').hidden=false;$('briefTop').disabled=true;$('briefTop').textContent='請重啟 v3.3 服務';}
+tools=createMarketTools({brief,
+ symbols:()=>symbols,quote:s=>data[s],state:terminal.radarState,charts:dayCharts,
+ enabled:terminal.chartsEnabled,details:s=>details[s],assessment:pullbacks.assessment,
+ hidePreview:terminal.hideSecurityPopover,history:loadDrawerChart
 });
 terminal.updateMarket(data,symbols,null);
 if(Object.values(data).some(q=>latest(q)))$('status').textContent='Saved browser observations · awaiting validated refresh';

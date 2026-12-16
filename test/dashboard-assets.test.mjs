@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, sep} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {readDashboardAsset} from '../lib/dashboard-assets.mjs';
+
+test('the server starts and the published dashboard module graph links', () => {
+  const check = fileURLToPath(new URL('../scripts/check-dashboard.mjs', import.meta.url));
+  execFileSync(process.execPath, ['--experimental-vm-modules', check], {timeout:15000});
+});
 
 test('a reused server reads new UI files and hashes the current inline script', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'apex-ui-'));

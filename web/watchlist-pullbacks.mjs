@@ -129,7 +129,7 @@ export function createPullbackPanel(bridge) {
     const result = analyzePullback(quote,scan?.chart,now);
     if (scan?.reason && result.reason==='等待日線歷史') {
       result.reason=scan.reason;
-      for (const key of ['low180','low52','pullback52','yearLow','yearHigh']) result[key].reason=scan.reason;
+      for (const key of ['high52','low180','low52','pullback52','yearLow','yearHigh']) result[key].reason=scan.reason;
     }
     assessments.set(symbol,{quote,scan,minute,result});
     if (assessments.size>120) assessments.delete(assessments.keys().next().value);
@@ -143,6 +143,7 @@ export function createPullbackPanel(bridge) {
     const comparable = items.filter(item=>item.result.comparable).length;
     const attempted = symbols.filter(symbol=>scans.has(symbol)).length;
     const hits = items.filter(item=>match(item.result,'records')).length;
+    bridge.onRadar?.();
     $('pullbackSummary').textContent = attempted ? '· '+hits+' 檔符合' : '';
     if (!panel.open) return;
     for (const chip of signals.querySelectorAll('[data-signal]')) {
@@ -302,7 +303,7 @@ export function createPullbackPanel(bridge) {
     const control=event.target.closest('[data-review]');
     if (control) edit(control.dataset.review);
   };
-  return {render,onQuotes:status=>{quoted=true;provider=status;autoScan();},clearHistory:()=>{
+  return {render,assessment,onQuotes:status=>{quoted=true;provider=status;autoScan();},clearHistory:()=>{
     historyEpoch++;
     stopped=true;
     scans.clear();

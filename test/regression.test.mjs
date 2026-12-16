@@ -58,5 +58,13 @@ test('provider circuit stays closed for transient failures and opens on the thir
 });
 
 test('provider request timeout produces an abort signal',async()=>{
- const signal=requestSignal(null,5);await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));assert.equal(signal.aborted,true);
+ // AbortSignal.timeout uses an unreferenced timer. Keep the test alive until
+ // abort, with a bounded failure if the provider ever stops timing out.
+ const signal=requestSignal(null,5);
+ await new Promise((resolve,reject)=>{
+  const deadline=setTimeout(()=>reject(Error('Provider signal did not abort')),2000);
+  signal.addEventListener('abort',()=>{clearTimeout(deadline);resolve();},{once:true});
+ });
+ assert.equal(signal.aborted,true);
+ assert.equal(signal.reason.name,'TimeoutError');
 });

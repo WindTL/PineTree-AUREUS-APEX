@@ -71,12 +71,16 @@ The former unofficial Yahoo WebSocket experiment is disabled by default. Set `AU
 
 ```powershell
 npm.cmd test
+npm.cmd run audit:groups
+python scripts\test_terminal_ui.py --offline
 npm.cmd run audit:watchlist
 npm.cmd run validate:live -- --out artifacts\live-validation.json
 python scripts\test_terminal_ui.py --live --screenshots artifacts
 ```
 
-`validate:live` compares Yahoo Quote with Chart metadata within 120 seconds for regular observations. During extended and overnight sessions it compares the validated observation with the matching one-minute chart bar's price range. This tests Yahoo endpoint consistency. Optional UI verification uses Python Playwright and Microsoft Edge. Python is unnecessary for running the dashboard.
+`npm test` verifies server startup and browser module imports without opening a port. For the offline UI suite, install Microsoft Edge and run `python -m pip install playwright==1.65.2`. The suite renders the server's static responses with fixture quotes. It requires no running service or API keys. GitHub Actions runs these checks on pull requests targeting `main`, merge queue candidates, and pushes to `main` and `feature/v3.0-sovereign-flagship`.
+
+`validate:live` compares Yahoo Quote with Chart metadata within 120 seconds for regular observations. During extended and overnight sessions it compares the validated observation with the matching one-minute chart bar's price range. This tests Yahoo endpoint consistency. Python is unnecessary for running the dashboard.
 
 ## API
 

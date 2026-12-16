@@ -1,9 +1,11 @@
-"""Exercise the Windows terminal in Edge. Run with the local Node service started."""
+"""Exercise the terminal in Edge. Use --offline to run without a listening service."""
 
 import argparse
 import json
 import re
+import subprocess
 from datetime import date, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from time import perf_counter
 from urllib.parse import parse_qs, urlparse
@@ -12,6 +14,9 @@ from playwright.sync_api import expect, sync_playwright
 
 
 FIXED = "2026-12-03T19:30:00+00:00"
+# apiBase() requires a loopback hostname. Port 0 is a virtual origin only,
+# with every request intercepted by the page fixtures or context route.
+OFFLINE_BASE = "http://127.0.0.1:0/"
 MOD_OVERNIGHT = "2026-12-07T04:00:00+00:00"
 REFS = ["^GSPC", "^IXIC", "^VIX", "^VXN", "VOO", "TEC.TO", "NVDA", "USDCAD=X", "BTC-USD", "CADUSD=X"]
 
@@ -65,11 +70,14 @@ def mod_overnight_fixture():
     )
 
 
-def offline_routes(page, *, quote_overrides=None, annual_charts=None, fetched_at="2026-12-03T19:30:00.000Z"):
+def offline_routes(page, *, quote_overrides=None, annual_charts=None, comparison_series=None, volume_windows=None, sessions=None,
+                   calendar=None, reports=None, news=None, chart_paused=False, fetched_at="2026-12-03T19:30:00.000Z"):
     calls = []
     series = dict(points=[140, 145, 144, 150], trend=7.14,
                   start="2026-12-03T14:30:00.000Z", end="2026-12-03T19:25:00.000Z")
-    annual = dict(points=[100, 122, 80, 88], trend=-12,
+    ytd = dict(points=[110, 100, 125, 132],trend=20,
+               start="2025-12-31T14:30:00.000Z",end="2026-12-03T14:30:00.000Z",currency="USD",trendReason=None)
+    annual = dict(points=[100, 122, 80, 88], trend=-12, ytd=ytd,
                   start="2025-12-04T14:30:00.000Z", end="2026-12-03T14:30:00.000Z", currency="USD")
     five_year = dict(points=[100, 125, 95, 188], trend=88,
                      start="2021-12-06T14:30:00.000Z", end="2026-11-30T14:30:00.000Z", currency="USD")
@@ -104,7 +112,7 @@ def offline_routes(page, *, quote_overrides=None, annual_charts=None, fetched_at
         elif url.path == "/api/history":
             annual_chart = annual_charts.get(syms[0],annual) if annual_charts else annual
             chart_range = params.get("range",[""])[0]
-            result = {"chart": {"1Y":annual_chart,"5Y":five_year}.get(chart_range,series)}
+            result = {"chart": {"1Y":annual_chart,"5Y":five_year,"COMPARE":(comparison_series or {}).get(syms[0])}.get(chart_range,series)}
         elif url.path == "/api/catalysts":
             result = {"status": "ready" if news else "disabled", "events": news or []}
         elif url.path == "/api/economic-calendar":
@@ -121,10 +129,35 @@ def offline_routes(page, *, quote_overrides=None, annual_charts=None, fetched_at
     return calls
 
 
+@cache
+def dashboard_assets():
+    script = Path(__file__).with_name("check-dashboard.mjs")
+    return json.loads(subprocess.check_output(
+        ["node", "--experimental-vm-modules", str(script), "--assets"], timeout=20))
+
+
 def ready(page, base, count):
-    assert page.goto(base).ok
-    expect(page.locator("#rows tr")).to_have_count(count)
-    expect(page.locator("#status")).to_contain_text("Fetch ", timeout=90000)
+    if base == OFFLINE_BASE:
+        assets = dashboard_assets()
+
+        def serve(route):
+            url = route.request.url
+            asset = assets.get(urlparse(url).path) if url.startswith(base) else None
+            if asset is None:
+                return route.abort()
+            route.fulfill(**asset)
+
+        # Page-level API fixtures take precedence. Block all unmocked traffic.
+        page.context.route("**/*", serve)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        assert page.goto(base).ok
+        expect(page.locator("#rows tr")).to_have_count(count)
+        expect(page.locator("#status")).to_contain_text("Fetch ", timeout=8000 if base == OFFLINE_BASE else 90000)
+        expect(page.locator("#cards [data-symbol=NVDA]")).to_be_visible()
+    finally:
+        assert not errors, errors
 
 
 def verify_download(page, expected):
@@ -170,7 +203,12 @@ def fixture_test(browser, base, shots=None):
     assert mod.evaluate("(button) => button.matches(':hover')"), errors
     expect(card).to_be_visible()
     expect(card).to_contain_text("Modine Manufacturing")
-    trend = card.locator(".security-trend")
+    ytd = card.locator('[data-preview="YTD"]')
+    trend = card.locator('[data-preview="5Y"]')
+    expect(ytd.get_by_role("img", name="供應商 YTD 日線價格走勢")).to_be_visible()
+    expect(ytd).to_contain_text("2025-12-31")
+    expect(ytd).to_contain_text("+20.00%")
+    assert ytd.evaluate("(panel) => panel.nextElementSibling.dataset.preview === '5Y'")
     expect(trend.get_by_role("img", name="供應商週線價格走勢")).to_be_visible()
     expect(trend).to_contain_text("5 年價格走勢")
     expect(trend).to_contain_text("2021-12-06")
@@ -193,6 +231,7 @@ def fixture_test(browser, base, shots=None):
     nvda_profile = page.locator("#rows .symbol-button[data-symbol=NVDA]")
     nvda_profile.hover()
     expect(card).to_contain_text("細分市場龍頭")
+    expect(ytd.locator("svg")).to_be_visible()
     expect(trend.locator("svg")).to_be_visible()
     expect(card).to_be_visible()
     page.keyboard.press("Escape")
@@ -201,7 +240,7 @@ def fixture_test(browser, base, shots=None):
     expect(card).to_be_visible()
     expect(nvda_profile).to_have_attribute("aria-describedby", "securityPopover")
     expect(trend.locator("svg")).to_be_visible()
-    assert calls.count("/api/history") == 2
+    assert calls.count("/api/history") == 4
     page.keyboard.press("Escape")
     expect(card).to_be_hidden()
     mod.click()
@@ -634,6 +673,11 @@ def catalyst_card_test(browser, base, shots=None):
     mobile.get_by_role("button", name="52 週", exact=True).tap()
     expect(mobile.locator("#drawerChart .drawer-chart")).to_be_visible()
     expect(mobile.locator("#drawerChart")).to_contain_text("-12.00%")
+    history_before_ytd = calls.count("/api/history")
+    mobile.get_by_role("button", name="YTD", exact=True).tap()
+    expect(mobile.locator("#drawerChart").get_by_role("img",name="供應商 YTD 日線價格走勢")).to_be_visible()
+    expect(mobile.locator("#drawerChart")).to_contain_text("+20.00%")
+    assert calls.count("/api/history") == history_before_ytd
     mobile.get_by_role("button", name="5 年", exact=True).tap()
     expect(mobile.locator("#drawerChart").get_by_role("img",name="供應商週線價格走勢")).to_be_visible()
     expect(mobile.locator("#drawerChart")).to_contain_text("+88.00%")
@@ -720,6 +764,366 @@ def pullback_watchlist_test(browser, base):
     print("Watchlist pullbacks, low filters, saved reviews, and 390 px layout passed.")
 
 
+def v33_test(browser, base, shots=None):
+    nvda = fixture("NVDA")
+    nvda.update(earnings="2026-12-03",earningsEstimated=True,
+                regularRange=dict(low=135,high=151,currency="USD",tradingDate="2026-12-03",
+                                  quoteTimestamp=nvda["regular"]["quoteTimestamp"],source=nvda["regular"]["source"]))
+    cost = fixture("DIS")
+    cost["symbol"] = cost["latest"]["symbol"] = "COST"
+    funds = dict(symbol="NVDA",currency="USD",reporting="USD",quarter="2026-09-30",
+                 fetchedAt=FIXED,pe=30,forward=26.4,multipleChange=-12,ps=12.5,pb=9.3,evEbitda=27,eps=5,earningsYield=100/30,
+                 growth=17.3,revenueGrowth=14.5,margin=28.1,operating=30,roe=45,cash=6e10,
+                 fcf=1.02e10,marketCap=3.51e12,debt=8.5e9)
+    cal = dict(date="2026-12-03",status="ready",events=[
+        dict(date="2026-12-03",time="08:30",title="初領失業救濟金人數",
+             source="https://www.newyorkfed.org/research/calendars/i-dec26.html"),
+        dict(date="2026-12-04",time="08:30",title="就業報告",
+             source="https://www.newyorkfed.org/research/calendars/i-dec26.html")])
+    note = dict(symbol="NVDA",date="2026-12-02",phase="recent",status="confirmed",kind="filing",
+                sourceUrl="https://www.sec.gov/",sourceName="SEC 測試樣本",title="測試公司發布季度營運報告")
+    for width in [1440,390]:
+        page=browser.new_page(viewport={"width":width,"height":950},has_touch=width==390)
+        page.set_default_timeout(8000)
+        page.add_init_script("""
+            localStorage.setItem('apex-symbols-v11',JSON.stringify(['NVDA','DIS','COST','VOO','TEC.TO','QQQ']));
+            localStorage.setItem('apex-terminal-settings',JSON.stringify({version:1,autoPullbacks:false,
+                interval:0,radarSchema:1,layouts:{command:['overview','summary','watchlist']}}));
+        """)
+        page.clock.install(time=datetime.fromisoformat(FIXED))
+        errors=[]
+        page.on("pageerror",lambda error:errors.append(str(error)))
+        calls=offline_routes(page,quote_overrides={"NVDA":nvda,"COST":cost},calendar=cal,
+                            reports={"NVDA":funds},news=[note])
+        ready(page,base,6)
+        expect(page.locator("#summaryBody")).to_contain_text("經濟數據 1")
+        expect(page.locator("#summaryBody")).to_contain_text("1 項異動")
+        expect(page.locator("#anomalies")).to_be_hidden()
+        assert "/api/fundamentals" not in calls
+        if width==390:
+            page.locator("#briefTop").tap()
+        else:
+            page.locator("#briefOpen").press("Enter")
+        dialog=page.locator("#briefDialog")
+        expect(dialog).to_be_visible()
+        for part in ["VIX 25.00","初領失業救濟金人數","日內反轉","測試公司發布季度營運報告",
+                     "日期估計","核心指數與 ETF","消費、媒體與電商"]:
+            expect(dialog).to_contain_text(part)
+        expect(dialog.locator('a[href^="https://www.newyorkfed.org/"]').first).to_be_visible()
+        assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        if shots:
+            dialog.screenshot(path=shots/f"v33-brief-{width}.png",animations="disabled")
+        dialog.locator("[data-brief-symbol=NVDA]").first.click()
+        expect(dialog).to_be_hidden()
+        expect(page.locator("#drawerTitle")).to_have_text("NVDA")
+        page.locator("#loadFunds").click()
+        panel=page.locator("#fundPanel")
+        expect(panel).to_contain_text("17.30%")
+        expect(panel).to_contain_text("3.51T USD")
+        expect(panel).to_contain_text("低 12.00%")
+        expect(page.locator("#scenarioPrice")).to_have_text("150.00 USD")
+        page.locator("#assumedPE").fill("-1")
+        expect(page.locator("#scenarioPrice")).to_contain_text("正值")
+        page.locator("#assumedPE").fill("22.5")
+        expect(page.locator("#scenarioPrice")).to_have_text("112.50 USD")
+        page.locator('#drawer [data-chart="1M"]').click()
+        expect(page.locator("#assumedPE")).to_have_value("22.5")
+        panel.scroll_into_view_if_needed()
+        assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        if shots:
+            panel.screenshot(path=shots/f"v33-funds-{width}.png",animations="disabled")
+        page.keyboard.press("Escape")
+        page.locator("#rows .symbol-button[data-symbol=DIS]").click()
+        page.locator("#loadFunds").click()
+        expect(panel).to_contain_text("N/A")
+        expect(page.locator("#assumedPE")).to_have_count(0)
+        page.keyboard.press("Escape")
+        page.locator("#briefTop").click()
+        page.locator("#briefClose").click()
+        assert calls.count("/api/economic-calendar")==1 and calls.count("/api/fundamentals")==2
+        assert not errors, errors
+        page.close()
+    print("v3.3 daily brief, calendar, news, on-demand fundamentals, missing fields, valuation and touch passed.")
+
+
+def radar_sequence_test(browser, base, shots=None):
+    page = browser.new_page(viewport={"width":1440,"height":900})
+    errors = []
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    page.add_init_script("""
+        localStorage.setItem('apex-symbols-v11', JSON.stringify(['NVDA','DIS']));
+        localStorage.setItem('apex-terminal-settings', JSON.stringify({version:1,interval:0}));
+    """)
+    now = datetime.fromisoformat(FIXED)
+    page.clock.install(time=now-timedelta(minutes=15))
+    overrides, annual, windows = {}, {}, {}
+    for symbol, high in [("NVDA",148),("DIS",138)]:
+        reference = fixture(symbol)["regular"]["referencePrice"]
+        daily = [dict(date=(now.date()-timedelta(days=i)).isoformat(),low=reference*.9,high=high,close=reference)
+                 for i in range(378,0,-1)]
+        annual[symbol] = dict(currency="USD",daily=daily,splits=[])
+    offline_routes(page,quote_overrides=overrides,annual_charts=annual,volume_windows=windows)
+    radar = page.locator("#anomalies")
+    for minutes, nvda, dis in [(15,143,113),(8,145,112),(5,147,113),(2,148,111),(0,150,109)]:
+        instant = now-timedelta(minutes=minutes)
+        stamp = (instant-timedelta(seconds=30)).isoformat()
+        for symbol, price in [("NVDA",nvda),("DIS",dis)]:
+            q = fixture(symbol)
+            p = q["regular"]
+            p.update(price=price, quoteTimestamp=stamp, fetchedTimestamp=instant.isoformat(),
+                     changePercent=(price/p["referencePrice"]-1)*100)
+            if symbol=="NVDA":
+                q["regularRange"] = dict(low=135, high=151, currency="USD", tradingDate=p["tradingDate"],
+                                         source=p["source"], quoteTimestamp=stamp)
+            overrides[symbol] = q
+        end = int((instant.timestamp()-30)//300)*300000
+        windows["NVDA"] = dict(day="2026-12-03",end=end,volume=350,mean=100,count=8,ratio=3.5)
+        if minutes==15:
+            ready(page,base,2)
+            expect(radar.locator("#signalStatus")).to_contain_text("52 週可比 2")
+        else:
+            page.clock.fast_forward((previous-minutes)*60000)
+            page.locator("#refresh").click()
+            expect(page.locator("#refresh")).to_be_enabled()
+        page.wait_for_function("""stamp=>new Promise(resolve=>{
+            const req=indexedDB.open('apex-market-memory');
+            req.onsuccess=()=>{
+                const db=req.result;
+                const query=db.transaction('observations').objectStore('observations').get(['NVDA',Date.parse(stamp)]);
+                query.onsuccess=()=>{db.close();resolve(query.result?.validated===true)};
+            }
+        })""",arg=stamp,timeout=5500)
+        previous = minutes
+    if radar.locator("#scanVolume").is_enabled():
+        radar.locator("#scanVolume").click()
+    for key in ["surge","drop","high","pullback","volume","reversal"]:
+        expect(radar.locator(f"[data-signal-kind={key}] b")).to_have_text("1",timeout=8500)
+    expect(radar.locator("#signalList")).to_contain_text("15 分鐘")
+    expect(radar.locator("#signalList")).to_contain_text("5 分鐘")
+    if shots:
+        radar.screenshot(path=shots/"v32-radar-all.png",animations="disabled")
+    page.clock.fast_forward(360000)
+    expect(radar.locator(".signal-row")).to_have_count(0)
+    assert not errors, errors
+    page.close()
+    print("v3.2 verified all six signal types with consecutive observations and stale signal removal.")
+
+
+def v32_test(browser, base, shots=None):
+    from math import sin
+    series = {}
+    start = date(2021, 11, 15)
+    for i, symbol in enumerate(["NVDA", "TEC.TO", "VOO", "DIS", "GLD", "^GSPC"]):
+        daily = []
+        for n in range((date(2026, 12, 3) - start).days):
+            day = start + timedelta(days=n)
+            if day.weekday() < 5:
+                daily.append([day.isoformat(), round(100 + n*(.055-.009*i) + 7*sin(n/39+i) + 3*sin(n/7+i) + sin(n*2.3), 2)])
+        series[symbol] = dict(symbol=symbol, daily=daily, basis="PRICE_INDEX" if symbol=="^GSPC" else "ADJUSTED",
+                              currency="CAD" if symbol.endswith(".TO") else "USD",
+                              calendar="CA" if symbol.endswith(".TO") else "US")
+    series["NVDA"]["fundamentals"] = dict(pe=34.7, growth=17.3, quarter="2026-09-30")
+    q = fixture("NVDA")
+    q["regularRange"] = dict(currency="USD", low=135, high=151, tradingDate="2026-12-03",
+                             quoteTimestamp=q["regular"]["quoteTimestamp"], source=q["regular"]["source"])
+    end = int(datetime.fromisoformat("2026-12-03T19:25:00+00:00").timestamp()*1000)
+    volume = dict(day="2026-12-03", slot=860, end=end, volume=350, mean=100, ratio=3.5, count=8)
+    for width in [1440, 390]:
+        page = browser.new_page(viewport={"width":width, "height":900}, has_touch=width==390)
+        page.set_default_timeout(9000)
+        page.add_init_script("""localStorage.setItem('apex-terminal-settings', JSON.stringify({
+            version:1,autoPullbacks:false,interval:0,layouts:{command:['overview','watchlist']}}));""")
+        page.clock.install(time=datetime.fromisoformat(FIXED))
+        errors = []
+        page.on("pageerror",lambda e: errors.append(str(e)))
+        calls = offline_routes(page,quote_overrides={"NVDA":q},comparison_series=series,volume_windows={"NVDA":volume})
+        ready(page,base,90)
+        radar = page.locator("#anomalies")
+        dialog = page.locator("#studyDialog")
+        expect(radar).to_be_visible()
+        expect(radar.locator("#signalList")).to_contain_text("日內反轉")
+        if width == 390:
+            radar.locator("#scanVolume").tap()
+        expect(radar.locator("#signalList")).to_contain_text("3.50×", timeout=15000)
+        expect(radar.locator("#signalList")).to_contain_text("14:20–14:25 ET")
+        assert "/api/history" not in calls
+        radar.locator("[data-signal-kind=high]").click()
+        expect(radar.locator("#signalList")).to_contain_text("日線掃描")
+        radar.locator("[data-signal-kind=all]").click()
+        expect(radar.locator(".signal-row")).to_have_count(2)
+        if shots:
+            radar.screenshot(path=shots/f"v32-radar-{width}.png", animations="disabled")
+        radar.locator("[data-signal-kind=volume]").click()
+        expect(radar.locator(".signal-row")).to_have_count(1)
+        radar.locator("[data-peer=NVDA]").click()
+        expect(page.locator("#rows [data-peer=NVDA]")).to_have_attribute("aria-pressed","true")
+        radar.locator("[data-open-study]").click()
+        expect(dialog).to_be_visible()
+        page.locator("#studyRun").click()
+        expect(page.locator("#studyStatus")).to_contain_text("至少")
+        field = page.locator("#studyInput")
+        field.fill("BTC-USD ^GSPC")
+        page.locator("#studyRun").click()
+        expect(page.locator("#studyStatus")).to_contain_text("僅支援")
+        field.fill("nvda，tec.to VOO")
+        page.locator("#studyRun").click()
+        expect(page.locator("#studyPlot polyline")).to_have_count(4)
+        expect(page.locator("#studyTable tbody tr")).to_have_count(4)
+        first = page.locator("#studyTable tbody tr").first
+        expect(first).to_contain_text("34.70×")
+        expect(first).to_contain_text("+17.30%")
+        expect(first.locator("td").nth(3)).to_contain_text("pp")
+        expect(page.locator("#studyTable tbody tr").nth(1).locator("td").nth(3)).to_have_text("N/A")
+        for key in ["1M", "3M", "YTD", "3Y", "5Y", "1Y"]:
+            page.locator(f'#studyPeriods [data-horizon="{key}"]').click()
+            expect(page.locator("#studyTable th").nth(2)).to_have_text(key+" 報酬")
+            expect(page.locator("#studyPlot polyline")).to_have_count(4)
+        assert calls.count("/api/history")==4
+        page.locator("#studyPlot input").press("Home")
+        expect(page.locator("#studyReadout")).to_contain_text("2025-12-02")
+        assert page.locator("#studyReadout").inner_text().count("100.00")==4
+        page.locator("#studyPlot input").press("End")
+        expect(page.locator("#studyReadout")).to_contain_text("2026-12-02")
+        assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        if shots:
+            dialog.screenshot(path=shots/f"v32-compare-{width}.png",animations="disabled")
+        field.fill("GLD,DIS")
+        field.press("Enter")
+        field.fill("IBM")
+        page.locator("#studyRun").click()
+        expect(page.locator("#studyStatus")).to_contain_text("最多")
+        field.fill("")
+        page.locator("#studyRun").click()
+        expect(page.locator("#studyPlot polyline")).to_have_count(6)
+        assert calls.count("/api/history")==6
+        page.locator("#studyClear").click()
+        field.fill("NVDA XYZ")
+        page.locator("#studyRun").click()
+        expect(page.locator("#studyStatus")).to_contain_text("XYZ")
+        expect(page.locator("#studyTable tbody tr").nth(1).locator("td").nth(2)).to_have_text("N/A")
+        page.keyboard.press("Escape")
+        expect(dialog).not_to_be_visible()
+        page.locator("#rows [data-peer=NVDA]").click()
+        page.locator("#watchlist [data-open-study]").click()
+        expect(dialog.locator("[data-remove-peer]")).to_have_count(1)
+        page.locator("#studyClose").click()
+        assert not errors, errors
+        page.close()
+    print("v3.2 radar, filters, comparison, time ranges, missing data and 390 px touch passed.")
+
+
+def v31_test(browser, base, shots=None):
+    page = browser.new_page(viewport={"width":1749, "height":1050})
+    page.set_default_timeout(6500)
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    page.add_init_script("""if (!localStorage.getItem('apex-terminal-settings'))
+        localStorage.setItem('apex-terminal-settings',JSON.stringify({version:1,autoPullbacks:false,interval:0}));""")
+    page.clock.install(time=datetime.fromisoformat(FIXED))
+    overrides={"NVDA":fixture("NVDA")}
+    calls=offline_routes(page,quote_overrides=overrides)
+    ready(page,base,90)
+    expect(page.locator("#cards .day-line")).to_have_count(9,timeout=12000)
+    preview=page.locator("#securityPopover")
+    dock=page.locator("#compareDock")
+    page.locator("#cards [data-symbol=NVDA]").hover()
+    expect(preview.locator(".preview-stats")).to_contain_text("1.50×")
+    expect(preview.locator(".preview-stats")).to_contain_text("7 天")
+    expect(preview.locator(".preview-stats")).to_contain_text("-20.00%")
+    for period in ["1D","5D","1M","3M","1Y","5Y","YTD"]:
+        preview.locator(f'[data-period="{period}"]').click()
+        expect(preview.locator(f'[data-preview="{period}"] svg')).to_be_visible()
+    if shots:
+        preview.evaluate("el=>el.scrollTop=0")
+        page.screenshot(path=shots/"v31-overview.png",animations="disabled")
+    preview.locator(".compare-pin").click()
+    expect(dock.locator("article")).to_have_count(1)
+    page.locator("#cards [data-symbol=VOO]").hover()
+    expect(preview.locator(".security-symbol")).to_have_text("VOO")
+    preview.locator(".compare-pin").click()
+    expect(dock.locator("article")).to_have_count(2)
+    dock.locator('[data-security=NVDA] [data-period="1M"]').click()
+    expect(dock.locator('[data-security=NVDA] [data-preview="1M"] svg')).to_be_visible()
+    expect(dock.locator('[data-security=VOO] [data-preview=YTD] svg')).to_be_visible()
+    if shots:
+        dock.screenshot(path=shots/"v31-compare.png",animations="disabled")
+    dock.locator("[data-open-study]").click()
+    expect(page.locator("#studyMembers [data-remove-peer]")).to_have_count(2)
+    page.locator("#studyClose").click()
+    dock.locator("[data-compare=NVDA]").click()
+    dock.locator("[data-compare=VOO]").click()
+    page.locator("#editCards").click()
+    page.locator("#newCard").fill("gld")
+    page.locator("#newCard").press("Enter")
+    page.locator("#cardOrder [data-move=up]").last.click()
+    page.locator("#saveCards").click()
+    gold=page.locator('#cards [data-symbol="GLD"]')
+    expect(gold.locator("strong")).to_have_text("255.00")
+    gold.drag_to(page.locator("#cards .card").first)
+    expect(page.locator("#cards .card").first).to_have_attribute("data-symbol","GLD")
+    snapshot=verify_download(page,93)
+    assert not any(q["symbol"]=="GLD" for q in snapshot["quotes"])
+    row=page.locator("#rows tr").filter(has=page.locator("[data-row-pin=NVDA]"))
+    row.locator("[data-row-pin]").click()
+    expect(page.locator("#rows tr").first).to_contain_text("NVDA")
+    page.locator("#bigMoves").click()
+    expect(page.locator("#rows tr").first).to_contain_text("NVDA")
+    expect(page.locator("#rows tr").nth(1)).to_contain_text("DIS")
+    page.locator("#bigMoves").click()
+    before=overrides["NVDA"]["latest"]
+    before.update(price=153, changePercent=(153/before["referencePrice"]-1)*100,
+                  quoteTimestamp="2026-12-03T19:30:00.000Z")
+    overrides["NVDA"]["diagnostics"]["rawFields"]["regularMarketTime"]=before["quoteTimestamp"]
+    page.reload()
+    expect(page.locator("#status")).to_contain_text("Fetch ")
+    expect(page.locator("#cards .card").first).to_have_attribute("data-symbol","GLD")
+    expect(page.locator("#rows tr").first).to_contain_text("NVDA")
+    expect(row).to_contain_text("上次開啟 +2.00%")
+    expect(row.locator(".year-band")).to_be_visible()
+    page.locator("#order").click()
+    page.locator(".table-wrap").evaluate("(el)=>{el.scrollTop=0;el.scrollIntoView({block:'center'})}")
+    expect(row.locator(".day-line")).to_be_visible(timeout=9000)
+    if shots:
+        expect(page.locator("#rows tr").nth(6).locator(".day-line")).to_be_visible(timeout=10000)
+        page.locator(".table-wrap").screenshot(path=shots/"v31-watchlist.png",animations="disabled")
+    page.set_viewport_size({"width":390,"height":844})
+    page.locator("#editCards").click()
+    page.locator("#defaultCards").click()
+    page.locator("#saveCards").click()
+    expect(page.locator("#cards .card")).to_have_count(9)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors,errors
+    page.close()
+    print("v3.1 charts, pins, card order, export isolation, movers and previous open passed.")
+
+
+def overview_session_test(browser, base):
+    for session,instant,day in [("PRE_MARKET","2026-12-04T14:00:00Z","2026-12-04"),
+                                ("AFTER_HOURS","2026-12-03T22:00:00Z","2026-12-03")]:
+        page=browser.new_page(viewport={"width":1440,"height":900})
+        page.add_init_script("""localStorage.setItem('apex-terminal-settings',
+            JSON.stringify({version:1,autoPullbacks:false,interval:0}));""")
+        page.clock.install(time=datetime.fromisoformat(instant))
+        quote=fixture("NVDA")
+        quote["regular"]=dict(quote["regular"],quoteTimestamp="2026-12-03T21:00:00Z")
+        quote["diagnostics"]["rawFields"]["regularMarketTime"]=quote["regular"]["quoteTimestamp"]
+        quote["latest"]=dict(quote["regular"],price=153,changePercent=2,referencePrice=150,
+                             session=session,quoteTimestamp=instant,tradingDate=day)
+        quote["currentSession"]=session
+        calls=offline_routes(page,quote_overrides={"NVDA":quote},fetched_at=instant,chart_paused=True)
+        ready(page,base,90)
+        card=page.locator("#cards [data-symbol=NVDA]")
+        expect(card.locator("strong")).to_have_text("153.00")
+        expect(card.locator(".regular-ref")).to_contain_text("正常盤 150.00")
+        expect(card).to_contain_text(session.replace("_"," "))
+        expect(card.locator("[data-spark]")).to_have_text("N/A")
+        page.wait_for_timeout(350)
+        assert "/api/sparklines" not in calls
+        page.close()
+    print("Regular and extended price separation and provider chart backoff passed.")
+
+
 def live_test(browser, base, shots):
     desktop = browser.new_page(viewport={"width": 1440, "height": 1050})
     errors = []
@@ -757,12 +1161,19 @@ def live_test(browser, base, shots):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--base", default="http://127.0.0.1:8787/")
+    target = args.add_mutually_exclusive_group()
+    target.add_argument("--base", default="http://127.0.0.1:8787/")
+    target.add_argument("--offline", action="store_true", help="Use in-memory dashboard responses and fixture quotes only.")
     args.add_argument("--channel", default="msedge", choices=("msedge", "chrome"),
                       help="Installed Chromium browser channel used by Playwright.")
     args.add_argument("--live", action="store_true")
     args.add_argument("--screenshots", type=Path)
-    args = args.parse_args()
+    options = args.parse_args()
+    if options.offline and options.live:
+        args.error("--offline cannot be used with --live")
+    args = options
+    if args.offline:
+        args.base = OFFLINE_BASE
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
