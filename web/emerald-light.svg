@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 210" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="f0" x2="1" y2="0" gradientTransform="rotate(0 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.20" stop-color="#ffffff" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f1" x2="1" y2="0" gradientTransform="rotate(45 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.28" stop-color="#ffffff" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f2" x2="1" y2="0" gradientTransform="rotate(90 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.36" stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f3" x2="1" y2="0" gradientTransform="rotate(135 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.44" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f4" x2="1" y2="0" gradientTransform="rotate(180 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.52" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f5" x2="1" y2="0" gradientTransform="rotate(225 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.60" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f6" x2="1" y2="0" gradientTransform="rotate(270 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.68" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f7" x2="1" y2="0" gradientTransform="rotate(315 .5 .5)">
+      <stop stop-color="#afffe3" stop-opacity="0"/>
+      <stop offset="0.76" stop-color="#ffffff" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#72ffbc" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#f0)" d="M90 0 149 38 135 0ZM90 0 149 38 110 30ZM149 38 180 53 180 0ZM180 105 158 105 154 72ZM130 60 158 105 132 83ZM130 150 158 105 155 128ZM130 150 113 129 136 117ZM134 105 113 129 90 105ZM130 150 149 172 120 177ZM90 154 113 129 110 152ZM90 154 90 182 79 156Z"/>
+  <path fill="url(#f1)" d="M90 28 90 0 110 30ZM113 81 90 56 102 55ZM113 81 130 60 132 83ZM149 172 90 210 135 210ZM31 172 45 210 0 210ZM31 172 0 105 27 139ZM67 129 46 105 90 105ZM31 38 50 60 25 83ZM22 105 50 60 45 93ZM90 28 50 60 61 33ZM90 28 90 56 70 58Z"/>
+  <path fill="url(#f2)" d="M90 56 113 81 90 105ZM180 105 149 172 155 128ZM90 210 90 182 120 177ZM130 150 90 182 110 152ZM50 150 90 182 70 180ZM50 150 67 129 79 156ZM50 150 31 172 27 139ZM46 105 67 129 48 128ZM0 105 31 38 0 53ZM46 105 22 105 45 93ZM31 38 45 0 0 0Z"/>
+  <path fill="url(#f3)" d="M149 38 130 60 110 30ZM90 28 130 60 102 55ZM149 38 180 105 180 53ZM158 105 130 60 154 72ZM158 105 134 105 132 83ZM149 172 180 158 180 210ZM158 105 180 105 155 128ZM113 129 134 105 136 117ZM113 129 130 150 110 152ZM113 129 90 154 90 105ZM31 38 90 0 61 33Z"/>
+  <path fill="url(#f4)" d="M90 56 90 28 102 55ZM90 210 31 172 45 210ZM90 210 31 172 70 180ZM31 172 0 158 0 210ZM0 105 22 105 27 139ZM50 150 22 105 48 128ZM50 60 22 105 25 83ZM50 60 67 81 45 93ZM46 105 67 81 90 105ZM50 60 31 38 61 33ZM90 56 67 81 70 58Z"/>
+  <path fill="url(#f5)" d="M149 38 135 0 180 0ZM149 38 180 105 154 72ZM113 81 134 105 90 105ZM149 172 130 150 155 128ZM158 105 130 150 136 117ZM90 182 130 150 120 177ZM90 182 90 154 110 152ZM90 182 90 210 70 180ZM67 129 90 154 79 156ZM67 129 50 150 48 128ZM31 38 90 0 45 0Z"/>
+  <path fill="url(#f6)" d="M130 60 90 28 110 30ZM130 60 113 81 102 55ZM130 60 149 38 154 72ZM134 105 113 81 132 83ZM180 105 149 172 180 158ZM134 105 158 105 136 117ZM149 172 135 210 180 210ZM90 154 67 129 90 105ZM0 105 31 38 25 83ZM90 0 90 28 61 33ZM50 60 90 28 70 58Z"/>
+  <path fill="url(#f7)" d="M149 172 90 210 120 177ZM31 172 50 150 70 180ZM90 182 50 150 79 156ZM31 172 0 105 0 158ZM22 105 50 150 27 139ZM22 105 46 105 48 128ZM31 38 0 53 0 0ZM22 105 0 105 25 83ZM67 81 46 105 45 93ZM67 81 50 60 70 58ZM67 81 90 56 90 105Z"/>
+</svg>

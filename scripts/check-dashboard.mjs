@@ -28,7 +28,10 @@ async function collect(url) {
   assert.equal(status, 200, url);
   assets[url] = {headers, body};
 }
-for (const path of ['/', '/web/terminal.css', '/web/apex.svg']) await collect(path);
+for (const path of ['/', '/web/terminal.css', '/web/apex.svg', '/web/emerald-cut.svg', '/web/emerald-light.svg']) {
+  await collect(path);
+  assert.ok(assets[path], 'Missing dashboard asset '+path);
+}
 for (const dir of ['web', 'lib']) {
   for (const file of await readdir(new URL('../'+dir+'/', import.meta.url))) {
     if (file.endsWith('.mjs')) await collect('/'+dir+'/'+file);

@@ -613,7 +613,7 @@ const detailRequests=new Map();
 const longHistoryCharts=new Map();
 let historyQueue=Promise.resolve();
 function loadHistoryChart(symbol,range,stillNeeded){
- const key=symbol+':'+range, cacheable=range==='1Y'||range==='5Y'||range==='COMPARE';
+ const key=symbol+':'+range, cacheable=range==='5D'||range==='1Y'||range==='5Y'||range==='COMPARE';
  const cachedChart=()=>{
   const entry=cacheable ? longHistoryCharts.get(key) : null;
   return entry && Date.now()-entry.loadedAt<300000 ? entry : null;

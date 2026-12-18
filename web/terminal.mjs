@@ -33,7 +33,8 @@ const empty = label => '<p class="empty">'+esc(label)+'</p>';
 const symbolButton = (symbol,label=symbol) => '<button class="symbol-button" data-symbol="'+esc(symbol)+'">'+esc(label)+'</button>';
 const PROFILE_TRIGGER = '.symbol-button[data-symbol], #cards .card[data-symbol]';
 const formatMove = n => '<span class="number '+color(n)+'">'+percent(n)+'</span>';
-const LONG_TRENDS = {
+const PREVIEW_TRENDS = {
+  '5D':{title:'5D 近 5 日走勢',caption:'30 分鐘線 · 當日可能尚未收盤',image:'供應商 5D 30 分鐘價格走勢',bar:'30 分鐘線'},
   YTD:{title:'YTD 年初至今走勢',caption:'每日收盤 · 當日可能尚未收盤',image:'供應商 YTD 日線價格走勢',bar:'日線'},
   '5Y':{title:'5 年價格走勢',caption:'每週收盤 · 本週可能尚未收盤',image:'供應商週線價格走勢',bar:'週線'}
 };
@@ -118,7 +119,7 @@ function quoteFields(p, currency) {
 }
 
 function chartMarkup(chart,{compact=false,range,quote}={}) {
-  const display=LONG_TRENDS[range];
+  const display=range==='5D' && !compact ? null : PREVIEW_TRENDS[range];
   const points = chart?.points;
   if (!Array.isArray(points) || points.length<2 || !points.every(x=>number(x) && x>0)) {
     return empty(display?'N/A · 可用的'+display.bar+'資料不足。':'Chart unavailable for this range.');
@@ -235,8 +236,8 @@ export function createTerminal(bridge) {
       (active?'取消固定':full?'已固定兩檔':'固定比較')+'</button>';
   }
   function trendSections(selected){
-    return (selected==='both'?['YTD','5Y']:[selected]).map(range=>{
-      const display=LONG_TRENDS[range];
+    return (selected==='both'?['5D','5Y']:[selected]).map(range=>{
+      const display=PREVIEW_TRENDS[range];
       return '<section class="security-trend" data-preview="'+range+'">'+(display?'<h4>'+display.title+' <small>'+display.caption+'</small></h4>':'')+
         '<div class="security-trend-data" role="status">'+empty('讀取歷史行情…')+'</div></section>';
     }).join('');
@@ -278,7 +279,7 @@ export function createTerminal(bridge) {
       if(comparisons.has(symbol))comparisons.delete(symbol);
       else if(comparisons.size<2){
         const period=pin.closest('#drawer')?(ranges.includes(chartRange)?chartRange:'YTD'):$('securityPopover').querySelector('[data-period][aria-pressed=true]')?.dataset.period;
-        comparisons.set(symbol,period && period!=='both'?period:'YTD');
+        comparisons.set(symbol,period && period!=='both'?period:'5D');
       }
       hideSecurityPopover();
       if($('drawer').open)$('drawer').close();
